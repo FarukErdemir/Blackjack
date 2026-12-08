@@ -3,7 +3,6 @@ import { handValue, isSoft } from "shared";
 import type { GameSocket } from "../socket";
 import { formatChips, handNet, playerNet, resultClass, resultLabel, signedChips } from "../ui";
 import { CardView } from "./Card";
-import { Countdown } from "./Countdown";
 
 type Props = {
   table: ClientTable;
@@ -23,11 +22,8 @@ export function Results({ table, own, socket, connected }: Props) {
   return (
     <section className="action-panel results-panel" aria-label="El sonuçları">
       <div className="action-head">
-        <div>
-          <p className="eyebrow">El {table.round} bitti</p>
-          <h2>Sonuçlar</h2>
-        </div>
-        <Countdown deadline={table.deadline} label="Yeni el" />
+        <p className="eyebrow">El {table.round} bitti</p>
+        <h2>Sonuçlar</h2>
       </div>
 
       <div className="dealer-summary">
@@ -38,7 +34,7 @@ export function Results({ table, own, socket, connected }: Props) {
         </div>
         <div className="dealer-mini-cards">
           {table.dealer.cards.map((card, index) => (
-            <CardView card={card} hidden={false} small key={`dealer-${index}`} />
+            <CardView card={card} small key={`dealer-${index}`} />
           ))}
         </div>
       </div>
@@ -47,7 +43,9 @@ export function Results({ table, own, socket, connected }: Props) {
         {own.hands.map((hand, index) => (
           <div className={`result-row ${resultClass(hand)}`} key={`result-${index}`}>
             <span>El {index + 1}</span>
-            <span>{handValue(hand.cards)} puan · {formatChips(hand.stake)} fiş</span>
+            <span>
+              {handValue(hand.cards)} puan · {formatChips(hand.stake)} fiş
+            </span>
             <strong>{resultLabel(hand)}</strong>
             <span>{signedChips(handNet(hand))}</span>
           </div>

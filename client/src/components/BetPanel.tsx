@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type { ClientTable, PublicPlayer } from "shared";
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
-import { Countdown } from "./Countdown";
 
 const CHIPS = [10, 25, 50, 100, 500];
 
@@ -45,22 +44,45 @@ export function BetPanel({ table, own, socket, connected }: Props) {
     sendBet(own.bet + chip);
   };
 
+  // Çipten oyuncunun bahis noktasına uçan disk; motion azaltma tercihine saygılı.
+  const flyChip = (origin: HTMLElement) => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(own.id) : own.id;
+    const spot = document.querySelector<HTMLElement>(`[data-bet-spot="${escaped}"]`);
+    if (!spot) return;
+    const from = origin.getBoundingClientRect();
+    const to = spot.getBoundingClientRect();
+    const chip = document.createElement("span");
+    chip.className = "fly-chip";
+    chip.setAttribute("aria-hidden", "true");
+    chip.style.left = `${from.left + from.width / 2 - 11}px`;
+    chip.style.top = `${from.top + from.height / 2 - 11}px`;
+    document.body.appendChild(chip);
+    const dx = to.left + to.width / 2 - (from.left + from.width / 2);
+    const dy = to.top + to.height / 2 - (from.top + from.height / 2);
+    const animation = chip.animate(
+      [
+        { transform: "translate3d(0,0,0) scale(1)", opacity: 1 },
+        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(.6)`, opacity: 0.85 },
+      ],
+      { duration: 460, easing: "cubic-bezier(.2,.9,.3,1)" },
+    );
+    animation.onfinish = () => chip.remove();
+  };
+
   return (
     <section className="action-panel bet-panel" aria-label="Bahis">
       <div className="action-head">
-        <div>
-          <p className="eyebrow">Bahisler açık</p>
-          <h2>Bahsini seç</h2>
-        </div>
-        <Countdown deadline={table.deadline} label="Kalan" />
+        <p className="eyebrow">Bahisler açık</p>
+        <h2>Bahsini seç</h2>
       </div>
 
       <div className="bet-summary">
-        <div>
+        <div className="bet-summary-main">
           <span className="bet-label">Bahsin</span>
-          <strong className="bet-amount">{formatChips(own.bet)} fiş</strong>
+          <strong className="bet-amount">{formatChips(own.bet)} <small>fiş</small></strong>
         </div>
-        <span className="muted">Kullanılabilir {formatChips(own.chips)} fiş</span>
+        <span className="bet-available">Kullanılabilir <b>{formatChips(own.chips)}</b></span>
       </div>
 
       <div className="chip-row" aria-label="Hızlı bahis çipleri">
@@ -69,7 +91,11 @@ export function BetPanel({ table, own, socket, connected }: Props) {
             type="button"
             className="chip"
             key={chip}
-            onClick={() => addChip(chip)}
+            onClick={(event) => {
+              addChip(chip);
+              const tray = document.querySelector<HTMLElement>("[data-dealer-tray]");
+              flyChip(tray && tray.offsetParent ? tray : event.currentTarget);
+            }}
             disabled={!connected || own.bet >= maxAvailable}
           >
             +{chip}
@@ -105,7 +131,7 @@ export function BetPanel({ table, own, socket, connected }: Props) {
             disabled={!connected}
           />
         </label>
-        <button type="button" className="button" onClick={commit} disabled={!connected}>
+        <button type="button" className="button button-small" onClick={commit} disabled={!connected}>
           Uygula
         </button>
         {own.chips < table.settings.minBet && (
@@ -116,18 +142,20 @@ export function BetPanel({ table, own, socket, connected }: Props) {
       </div>
 
       <div className="bet-footer">
-        <p className="form-note">
-          {allBetsReady
-            ? "Tüm bahisler hazır. Herhangi bir oyuncu dağıtabilir."
-            : `Minimum bahis ${formatChips(table.settings.minBet)} fiş. Tüm oyuncular bahis koyunca dağıtılır.`}
-        </p>
-        <button type="button" className="button button-primary" onClick={() => socket.emit("deal")} disabled={!canDeal}>
+        <div className="bet-footer-copy">
+          <p className="form-note">
+            {allBetsReady
+              ? "Tüm bahisler hazır. Herhangi bir oyuncu dağıtabilir."
+              : "Tüm oyuncular bahis koyunca dağıtılır."}
+          </p>
+          <p className="form-note bet-limits">
+            Bahis {formatChips(table.settings.minBet)}–{formatChips(table.settings.maxBet)} fiş arasında olmalı.
+          </p>
+        </div>
+        <button type="button" className="button button-primary button-deal" onClick={() => socket.emit("deal")} disabled={!canDeal}>
           Dağıt
         </button>
       </div>
-      <p className="form-note">
-        Bahis {formatChips(table.settings.minBet)}–{formatChips(table.settings.maxBet)} fiş arasında olmalı.
-      </p>
     </section>
   );
 }

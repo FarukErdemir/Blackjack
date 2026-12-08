@@ -150,7 +150,13 @@ export function App() {
     if (previous && table) {
       const before = cardCount(previous);
       const after = cardCount(table);
-      if (after > before && (table.phase === "insurance" || table.phase === "playing")) playSound("deal");
+      const added = after - before;
+      if (added > 0 && (table.phase === "insurance" || table.phase === "playing")) {
+        // kartlar masaya sırayla değdiği için sesleri de aynı ritimde çal
+        for (let index = 0; index < added; index += 1) {
+          window.setTimeout(() => playSound("deal"), index * 190);
+        }
+      }
 
       const lastPreviousLog = previous.log[previous.log.length - 1];
       const lastLog = table.log[table.log.length - 1];

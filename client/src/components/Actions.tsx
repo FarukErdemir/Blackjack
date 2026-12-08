@@ -1,7 +1,6 @@
 import type { ClientTable, PublicPlayer } from "shared";
 import { handValue } from "shared";
 import type { GameSocket } from "../socket";
-import { Countdown } from "./Countdown";
 
 type Props = {
   table: ClientTable;
@@ -27,11 +26,8 @@ export function Actions({ table, own, socket, connected }: Props) {
   return (
     <section className="action-panel actions-panel" aria-label="Oyun aksiyonları">
       <div className="action-head">
-        <div>
-          <p className="eyebrow">Sıra sende</p>
-          <h2>{active ? `El ${activeIndex! + 1} / ${own.hands.length}` : "Oynuyorsun"}</h2>
-        </div>
-        <Countdown deadline={table.deadline} label="Kalan" />
+        <p className="eyebrow">Sıra sende</p>
+        <h2>{active ? `El ${activeIndex! + 1} / ${own.hands.length}` : "Oynuyorsun"}</h2>
       </div>
 
       {active ? (
@@ -67,7 +63,7 @@ export function Actions({ table, own, socket, connected }: Props) {
               Ayır
             </button>
           </div>
-          <p className="form-note">
+          <p className="form-note action-note">
             {active.cards.length === 2
               ? "Kart çekebilir, durabilir, ikiye katlayabilir veya aynı ranktaki kartları ayırabilirsin."
               : "Kart çektikten sonra yalnızca dur veya devam edebilirsin."}

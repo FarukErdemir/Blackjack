@@ -1,34 +1,45 @@
 import type { Card } from "shared";
 import { cardLabel } from "shared";
 
-const SUIT: Record<Card["suit"], string> = { s: "♠", h: "♥", d: "♦", c: "♣" };
+/** "hidden" kapalı kart; null/undefined boş slot; Card ise açık kart. */
+export type CardFace = Card | null | "hidden";
 
-type Props = {
-  card?: Card;
-  hidden?: boolean;
+type CardProps = {
+  card?: CardFace;
   small?: boolean;
+  className?: string;
 };
 
-export function CardView({ card, hidden = false, small = false }: Props) {
-  if (hidden) {
-    return (
-      <div className={`card card-back ${small ? "small" : ""}`} aria-label="Kapalı kart">
+const SUIT: Record<Card["suit"], string> = { s: "♠", h: "♥", d: "♦", c: "♣" };
+
+export function CardView({ card, small = false, className }: CardProps) {
+  if (card === null || card === undefined) {
+    return <div className={`card card-empty${small ? " small" : ""}${className ? ` ${className}` : ""}`} aria-hidden="true" />;
+  }
+
+  const hidden = card === "hidden";
+  const face = hidden ? null : card;
+  const red = face ? face.suit === "h" || face.suit === "d" : false;
+  const classes = ["card", face ? (red ? "red" : "black") : "", hidden ? "back-hidden" : "", small ? "small" : "", className ?? ""]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div className={classes} role="img" aria-label={face ? cardLabel(face) : "Kapalı kart"}>
+      <div className="card-face card-front">
+        {face && (
+          <>
+            <span className="card-corner">
+              <span>{face.rank}</span>
+              <span>{SUIT[face.suit]}</span>
+            </span>
+            <span className="card-center">{SUIT[face.suit]}</span>
+          </>
+        )}
+      </div>
+      <div className="card-face card-back-face">
         <span className="card-back-mark">♠</span>
       </div>
-    );
-  }
-  if (!card) {
-    return <div className={`card card-empty ${small ? "small" : ""}`} aria-hidden="true" />;
-  }
-  const red = card.suit === "h" || card.suit === "d";
-  return (
-    <div className={`card ${red ? "red" : "black"} ${small ? "small" : ""}`} aria-label={cardLabel(card)}>
-      <span className="card-corner">
-        {card.rank}
-        <br />
-        {SUIT[card.suit]}
-      </span>
-      <span className="card-center">{SUIT[card.suit]}</span>
     </div>
   );
 }

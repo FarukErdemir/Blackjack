@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TableSummary } from "shared";
 import { PHASE_LABEL, formatChips } from "../ui";
+import { CardView } from "./Card";
 
 type Props = {
   tables: TableSummary[];
@@ -62,6 +63,11 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
         <p className="menu-subtitle">
           Arkadaşlarınla aynı masada oyna. Altı desteli ayakkabı, krupiye 17'de durur, blackjack 3:2 öder.
         </p>
+        <div className="hero-cards" aria-hidden="true">
+          <CardView card={{ rank: "K", suit: "s" }} className="hero-card-0" />
+          <CardView card={{ rank: "A", suit: "s" }} className="hero-card-1" />
+          <CardView card="hidden" className="hero-card-2" />
+        </div>
         <div className="menu-badges" aria-label="Oyun özellikleri">
           <span>6 deste</span>
           <span>3:2 blackjack</span>

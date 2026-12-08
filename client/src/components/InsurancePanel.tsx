@@ -3,7 +3,6 @@ import { handValue } from "shared";
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
 import { CardView } from "./Card";
-import { Countdown } from "./Countdown";
 
 type Props = {
   table: ClientTable;
@@ -22,11 +21,8 @@ export function InsurancePanel({ table, own, socket, connected }: Props) {
   return (
     <section className="action-panel insurance-panel" aria-label="Sigorta">
       <div className="action-head">
-        <div>
-          <p className="eyebrow">Krupiye A gösteriyor</p>
-          <h2>Sigorta ister misin?</h2>
-        </div>
-        <Countdown deadline={table.deadline} label="Kalan" />
+        <p className="eyebrow">Krupiye A gösteriyor</p>
+        <h2>Sigorta ister misin?</h2>
       </div>
 
       <div className="dealer-upcard">
