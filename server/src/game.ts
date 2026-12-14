@@ -1,5 +1,5 @@
 import { randomInt as cryptoRandomInt } from "node:crypto";
-import type { Card, GameSettings, Hand, HandResult, LogEntry, Player, Table } from "shared";
+import type { Card, GameSettings, Hand, HandResult, LogEntry, Player, PowerCardId, Table } from "shared";
 import {
   BET_MS,
   GRACE_MS,
@@ -7,7 +7,13 @@ import {
   PLAY_MS,
   RESHUFFLE_BELOW,
   SETTLE_MS,
+  POWER_BLACKJACK_POINTS,
+  POWER_DECK_COST,
+  POWER_WIN_POINTS,
+  cardLabel,
   createShoe,
+  createPowerDeck,
+  findPowerCard,
   handValue,
   isBlackjack,
   isSoft,
@@ -108,7 +114,12 @@ function finishOver(table: Table): void {
   const winner = chipLeader(table);
   if (winner === undefined) delete table.winner;
   else table.winner = winner;
-  for (const player of table.players) player.activeHand = null;
+  for (const player of table.players) {
+    player.activeHand = null;
+    player.powerPrompt = null;
+    player.seesDealer = false;
+    player.seesDeck = false;
+  }
 }
 
 function beginSession(table: Table, now: number, randomInt: RandomInt): void {
@@ -119,9 +130,21 @@ function beginSession(table: Table, now: number, randomInt: RandomInt): void {
     player.activeHand = null;
     player.insurance = null;
     player.insurancePayout = 0;
+    player.powerPoints = 0;
+    player.powerCards = [];
+    player.powerUsed = null;
+    player.powerPrompt = null;
+    player.powerNet = 0;
+    player.seesDealer = false;
+    player.seesDeck = false;
+    player.betStealHand = null;
   }
   table.dealer = { cards: [], revealed: false };
   table.shoe = shuffledShoe(randomInt);
+  table.powerDeck =
+    table.settings.mode === "power" && table.settings.powerMode === "deck"
+      ? createPowerDeck(randomInt)
+      : [];
   table.round = 0;
   table.phase = "betting";
   table.deadline = now + BET_MS;
@@ -136,6 +159,7 @@ export function createTable(code: string, settings: Partial<GameSettings> = {}):
     settings: normalizeSettings(settings),
     dealer: { cards: [], revealed: false },
     shoe: [],
+    powerDeck: [],
     round: 0,
     log: [],
     deadline: null,
@@ -163,7 +187,15 @@ export function addPlayer(table: Table, input: NewPlayer): Player {
     insurance: null,
     insurancePayout: 0,
     connected: socketId !== null,
+    powerPoints: 0,
+    powerCards: [],
+    powerUsed: null,
+    powerPrompt: null,
+    powerNet: 0,
     tokenHash: input.tokenHash,
+    seesDealer: false,
+    seesDeck: false,
+    betStealHand: null,
     socketId,
     disconnectedAt: null,
   };
@@ -184,8 +216,9 @@ function dropPlayer(table: Table, playerId: string, now: number, reason: string)
   }
   if (table.phase === "insurance" && table.players.every((candidate) => candidate.insurance !== null)) {
     resolveInsurance(table, now);
-  } else if (table.phase === "playing" && allHandsDone(table)) {
-    settle(table, now, false);
+  } else if (table.phase === "playing") {
+    if (allHandsDone(table)) settle(table, now, false);
+    else if (table.players.every((candidate) => candidate.activeHand === null)) beginTurn(table, null, now);
   }
   return true;
 }
@@ -250,16 +283,24 @@ function dealInternal(table: Table, now: number, randomInt: RandomInt): void {
     player.activeHand = null;
     player.insurance = null;
     player.insurancePayout = 0;
+    player.powerUsed = null;
+    player.powerPrompt = null;
+    player.powerNet = 0;
+    player.seesDealer = false;
+    player.seesDeck = false;
+    player.betStealHand = null;
   }
+  const offset = turnStartIndex(table);
+  const dealOrder = table.players.map((_, index) => table.players[(index + offset) % table.players.length]);
   for (let pass = 0; pass < 2; pass++) {
-    for (const player of table.players) player.hands[0].cards.push(drawCard(table));
+    for (const player of dealOrder) player.hands[0].cards.push(drawCard(table));
   }
   table.dealer.cards.push(drawCard(table));
   table.dealer.cards.push(drawCard(table));
   for (const player of table.players) {
     const hand = player.hands[0];
     if (!hand.fromSplit && isBlackjack(hand.cards)) hand.status = "blackjack";
-    player.activeHand = hand.status === "active" ? 0 : null;
+    player.activeHand = null;
   }
   pushLog(table, `${table.round}. el dağıtıldı`);
   const upcard = table.dealer.cards[0];
@@ -281,10 +322,70 @@ export function deal(table: Table, actorId: string, now: number, randomInt: Rand
   dealInternal(table, now, randomInt);
 }
 
+function activeHandIndex(player: Player): number {
+  return player.hands.findIndex((hand) => hand.status === "active");
+}
+
+function nextActiveOpponent(table: Table, playerId: string): Player | undefined {
+  const count = table.players.length;
+  const from = table.players.findIndex((player) => player.id === playerId);
+  if (from < 0) return undefined;
+  for (let step = 1; step < count; step++) {
+    const candidate = table.players[(from + step) % count];
+    if (activeHandIndex(candidate) >= 0) return candidate;
+  }
+  return undefined;
+}
+
+function offerTransfer(table: Table, player: Player): boolean {
+  if (table.settings.mode !== "power") return false;
+  if (player.powerUsed !== null || player.powerPrompt !== null) return false;
+  if (!player.powerCards.includes("transfer")) return false;
+  if (nextActiveOpponent(table, player.id) === undefined) return false;
+  player.powerPrompt = "transfer";
+  return true;
+}
+
+function offerEqualizer(table: Table, player: Player): boolean {
+  if (table.settings.mode !== "power") return false;
+  if (player.powerUsed !== null || player.powerPrompt !== null) return false;
+  if (!player.powerCards.includes("equalizer")) return false;
+  player.powerPrompt = "equalizer";
+  return true;
+}
+
+/** Güç modunda ilk sıra her elde bir oyuncu kayar; klasik modda sıra sabittir. */
+function turnStartIndex(table: Table): number {
+  if (table.settings.mode !== "power" || table.players.length === 0) return 0;
+  return (table.round - 1) % table.players.length;
+}
+
+/** Sırayı dairesel olarak ilerletir; güç modunda tur başlangıcı her elde kayar. */
+function beginTurn(table: Table, afterId: string | null, now: number): void {
+  for (const player of table.players) player.activeHand = null;
+  const count = table.players.length;
+  if (count === 0) {
+    settle(table, now, false);
+    return;
+  }
+  const start = turnStartIndex(table);
+  let index = afterId === null ? start : (table.players.findIndex((player) => player.id === afterId) + 1) % count;
+  const steps = afterId === null ? count : (start - index + count) % count;
+  for (let step = 0; step < steps; step++) {
+    const active = activeHandIndex(table.players[index]);
+    if (active >= 0) {
+      table.players[index].activeHand = active;
+      return;
+    }
+    index = (index + 1) % count;
+  }
+  settle(table, now, false);
+}
+
 function enterPlaying(table: Table, now: number): void {
   table.phase = "playing";
   table.deadline = now + PLAY_MS;
-  if (allHandsDone(table)) settle(table, now, false);
+  beginTurn(table, null, now);
 }
 
 function resolveInsurance(table: Table, now: number): void {
@@ -316,7 +417,10 @@ type ActiveHand = { player: Player; hand: Hand; index: number };
 function requireActiveHand(table: Table, playerId: string): ActiveHand {
   if (table.phase !== "playing") throw new GameError("Oyun fazında değil");
   const player = requirePlayer(table, playerId);
-  if (player.activeHand === null) throw new GameError("Aktif el yok");
+  if (player.powerPrompt !== null) throw new GameError("Güç kartı kararı bekleniyor");
+  if (player.activeHand === null) {
+    throw new GameError(activeHandIndex(player) >= 0 ? "Sıra sende değil" : "Aktif el yok");
+  }
   const index = player.activeHand;
   const hand = player.hands[index];
   if (!hand || hand.status !== "active") throw new GameError("Aktif el yok");
@@ -324,17 +428,35 @@ function requireActiveHand(table: Table, playerId: string): ActiveHand {
 }
 
 function advance(table: Table, player: Player, now: number): void {
-  const next = player.hands.findIndex((hand) => hand.status === "active");
-  player.activeHand = next >= 0 ? next : null;
-  if (allHandsDone(table)) settle(table, now, false);
+  const next = activeHandIndex(player);
+  if (next >= 0) {
+    player.activeHand = next;
+    return;
+  }
+  beginTurn(table, player.id, now);
+}
+
+function handleBust(table: Table, player: Player, hand: Hand, total: number, now: number): boolean {
+  if (total <= 21) return false;
+  if (player.powerUsed === "equalizer") {
+    hand.status = "stand";
+    pushLog(table, `${player.name} Eşitleme sayesinde batmadı`);
+    advance(table, player, now);
+    return true;
+  }
+  if (offerEqualizer(table, player)) return true;
+  if (offerTransfer(table, player)) return true;
+  hand.status = "bust";
+  advance(table, player, now);
+  return true;
 }
 
 export function hit(table: Table, playerId: string, now: number): void {
   const { player, hand } = requireActiveHand(table, playerId);
   hand.cards.push(drawCard(table));
   const total = handValue(hand.cards);
-  if (total > 21) hand.status = "bust";
-  else if (total === 21) hand.status = "stand";
+  if (handleBust(table, player, hand, total, now)) return;
+  if (total === 21) hand.status = "stand";
   advance(table, player, now);
 }
 
@@ -352,7 +474,9 @@ export function double(table: Table, playerId: string, now: number): void {
   hand.stake *= 2;
   hand.doubled = true;
   hand.cards.push(drawCard(table));
-  hand.status = handValue(hand.cards) > 21 ? "bust" : "stand";
+  const total = handValue(hand.cards);
+  if (handleBust(table, player, hand, total, now)) return;
+  hand.status = "stand";
   advance(table, player, now);
 }
 
@@ -397,55 +521,133 @@ function playDealer(table: Table): void {
   }
 }
 
+function evaluateHand(player: Player, hand: Hand, dealerBlackjack: boolean, dealerBust: boolean, dealerTotal: number): { result: HandResult; payout: number } {
+  if (hand.status === "bust") return { result: "lose", payout: 0 };
+  if (player.powerUsed === "equalizer") {
+    // Eşitleme: batmayan el, krupiyenin toplamından bağımsız olarak kazanır.
+    return { result: "win", payout: hand.status === "blackjack" ? hand.stake + Math.floor(hand.stake * 1.5) : hand.stake * 2 };
+  }
+  if (dealerBlackjack) {
+    if (hand.status === "blackjack") return { result: "push", payout: hand.stake };
+    return { result: "lose", payout: 0 };
+  }
+  if (dealerBust) return { result: "win", payout: hand.status === "blackjack" ? hand.stake + Math.floor(hand.stake * 1.5) : hand.stake * 2 };
+  if (hand.status === "blackjack") return { result: "win", payout: hand.stake + Math.floor(hand.stake * 1.5) };
+  const total = handValue(hand.cards);
+  if (total > dealerTotal) return { result: "win", payout: hand.stake * 2 };
+  if (total < dealerTotal) return { result: "lose", payout: 0 };
+  return { result: "push", payout: hand.stake };
+}
+
+function applyBetSteal(table: Table, player: Player): void {
+  const hand = player.betStealHand === null ? undefined : player.hands[player.betStealHand];
+  if (!hand || !hand.result || hand.result === "push") return;
+  const amount = hand.stake;
+  if (amount <= 0) return;
+  const opponents = table.players.filter((candidate) => candidate.id !== player.id);
+  if (opponents.length === 0) return;
+  if (hand.result === "win") {
+    for (const opponent of opponents) {
+      opponent.chips -= amount;
+      opponent.powerNet -= amount;
+      player.chips += amount;
+      player.powerNet += amount;
+    }
+    pushLog(table, `${player.name} Bahis Hırsızı ile her rakipten ${amount} fiş çaldı`);
+  } else {
+    for (const opponent of opponents) {
+      player.chips -= amount;
+      player.powerNet -= amount;
+      opponent.chips += amount;
+      opponent.powerNet += amount;
+    }
+    pushLog(table, `${player.name} Bahis Hırsızı yüzünden her rakibe ${amount} fiş ödedi`);
+  }
+}
+
 function settle(table: Table, now: number, dealerBlackjack: boolean): void {
   if (table.phase === "settled" || table.phase === "over") return;
   table.dealer.revealed = true;
-  if (!dealerBlackjack && hasLiveStandHand(table)) playDealer(table);
+  const dealerFrozen = table.players.some((player) => player.powerUsed === "freeze");
+  if (!dealerBlackjack && !dealerFrozen && hasLiveStandHand(table)) playDealer(table);
   const dealerTotal = handValue(table.dealer.cards);
   const dealerBust = dealerTotal > 21;
   for (const player of table.players) {
+    if (player.powerPrompt !== null) {
+      const pending = player.activeHand !== null ? player.hands[player.activeHand] : undefined;
+      if (pending && pending.status === "active") pending.status = "bust";
+      player.powerPrompt = null;
+    }
     player.activeHand = null;
     player.insurancePayout = dealerBlackjack ? (player.insurance ?? 0) * 3 : 0;
     player.chips += player.insurancePayout;
     for (const hand of player.hands) {
-      const total = handValue(hand.cards);
-      let result: HandResult;
-      let payout: number;
-      if (dealerBlackjack) {
-        if (hand.status === "blackjack") {
-          result = "push";
-          payout = hand.stake;
-        } else {
-          result = "lose";
-          payout = 0;
-        }
-      } else if (hand.status === "bust") {
-        result = "lose";
-        payout = 0;
-      } else if (dealerBust) {
-        result = "win";
-        payout = hand.status === "blackjack" ? hand.stake + Math.floor(hand.stake * 1.5) : hand.stake * 2;
-      } else if (hand.status === "blackjack") {
-        result = "win";
-        payout = hand.stake + Math.floor(hand.stake * 1.5);
-      } else if (total > dealerTotal) {
-        result = "win";
-        payout = hand.stake * 2;
-      } else if (total < dealerTotal) {
-        result = "lose";
-        payout = 0;
-      } else {
-        result = "push";
-        payout = hand.stake;
-      }
+      const { result, payout } = evaluateHand(player, hand, dealerBlackjack, dealerBust, dealerTotal);
       hand.result = result;
       hand.payout = payout;
       player.chips += payout;
+      if (table.settings.mode === "power" && result === "win") {
+        player.powerPoints += hand.status === "blackjack" ? POWER_BLACKJACK_POINTS : POWER_WIN_POINTS;
+      }
     }
+  }
+  for (const player of table.players) {
+    if (player.powerUsed === "betsteal") applyBetSteal(table, player);
   }
   table.phase = "settled";
   table.deadline = now + SETTLE_MS;
   pushLog(table, dealerBlackjack ? "Krupiye blackjack yaptı" : dealerBust ? "Krupiye battı" : "El tamamlandı");
+}
+
+function applySettledShuffle(table: Table, randomInt: RandomInt): void {
+  const entries = table.players.flatMap((player) =>
+    player.hands.map((hand) => ({
+      player,
+      hand,
+      status: hand.status,
+      result: hand.result,
+      payout: hand.payout ?? 0,
+      count: hand.cards.length,
+    })),
+  );
+  const cards = entries.flatMap((entry) => entry.hand.cards);
+  for (let index = cards.length - 1; index > 0; index--) {
+    const swap = randomInt(index + 1);
+    const card = cards[index]!;
+    cards[index] = cards[swap]!;
+    cards[swap] = card;
+  }
+  const dealerBlackjack = dealerHasBlackjack(table);
+  const dealerTotal = handValue(table.dealer.cards);
+  const dealerBust = dealerTotal > 21;
+  let offset = 0;
+  for (const entry of entries) {
+    const dealt = cards.slice(offset, offset + entry.count);
+    offset += entry.count;
+    const { player, hand } = entry;
+    hand.cards = dealt;
+    const total = handValue(dealt);
+    if (total > 21) hand.status = player.powerUsed === "equalizer" ? "stand" : "bust";
+    else if (total === 21 && dealt.length === 2 && !hand.fromSplit) hand.status = "blackjack";
+    else hand.status = "stand";
+    const { result, payout } = evaluateHand(player, hand, dealerBlackjack, dealerBust, dealerTotal);
+    player.chips += payout - entry.payout;
+    const oldPoints =
+      table.settings.mode === "power" && entry.result === "win"
+        ? entry.status === "blackjack"
+          ? POWER_BLACKJACK_POINTS
+          : POWER_WIN_POINTS
+        : 0;
+    const newPoints =
+      table.settings.mode === "power" && result === "win"
+        ? hand.status === "blackjack"
+          ? POWER_BLACKJACK_POINTS
+          : POWER_WIN_POINTS
+        : 0;
+    player.powerPoints = Math.max(0, player.powerPoints + newPoints - oldPoints);
+    hand.result = result;
+    hand.payout = payout;
+  }
 }
 
 function nextRoundInternal(table: Table, now: number): void {
@@ -455,6 +657,12 @@ function nextRoundInternal(table: Table, now: number): void {
     player.bet = 0;
     player.insurance = null;
     player.insurancePayout = 0;
+    player.powerUsed = null;
+    player.powerPrompt = null;
+    player.powerNet = 0;
+    player.seesDealer = false;
+    player.seesDeck = false;
+    player.betStealHand = null;
   }
   table.dealer = { cards: [], revealed: false };
   table.phase = "betting";
@@ -475,6 +683,180 @@ export function rebuy(table: Table, playerId: string, _now: number): void {
   if (player.chips >= table.settings.minBet) throw new GameError("Fiş almak için yeterli fişiniz var");
   player.chips = table.settings.startingChips;
   pushLog(table, `${player.name} fiş aldı`);
+}
+
+function requirePowerMode(table: Table): void {
+  if (table.settings.mode !== "power") throw new GameError("Bu masada güç kartları kapalı");
+}
+
+export function buyPower(
+  table: Table,
+  playerId: string,
+  cardId: string | null,
+  _now: number,
+  randomInt: RandomInt = defaultRandomInt,
+): void {
+  requirePowerMode(table);
+  if (table.phase !== "betting") throw new GameError("Güç kartı yalnızca bahis turunda alınır");
+  const player = requirePlayer(table, playerId);
+  if (table.settings.powerMode === "deck") {
+    if (player.powerPoints < POWER_DECK_COST) throw new GameError("Yeterli güç puanın yok");
+    if (table.powerDeck.length === 0) table.powerDeck = createPowerDeck(randomInt);
+    const drawnId = table.powerDeck.pop();
+    const drawn = drawnId ? findPowerCard(drawnId) : undefined;
+    if (!drawn) throw new GameError("Bilinmeyen güç kartı");
+    player.powerPoints -= POWER_DECK_COST;
+    player.powerCards.push(drawn.id);
+    pushLog(table, `${player.name} desteden ${drawn.name} güç kartı çekti`);
+    return;
+  }
+  const card = typeof cardId === "string" ? findPowerCard(cardId) : undefined;
+  if (!card) throw new GameError("Bilinmeyen güç kartı");
+  if (player.powerPoints < card.cost) throw new GameError("Yeterli güç puanın yok");
+  player.powerPoints -= card.cost;
+  player.powerCards.push(card.id);
+  pushLog(table, `${player.name} ${card.name} güç kartı aldı`);
+}
+
+export function usePower(
+  table: Table,
+  playerId: string,
+  cardId: string,
+  now: number,
+  targetPlayerId?: string,
+  targetHandIndex?: number,
+  targetCardIndex?: number,
+  randomInt: RandomInt = defaultRandomInt,
+): void {
+  requirePowerMode(table);
+  if (cardId === "shuffle") {
+    const player = requirePlayer(table, playerId);
+    const card = findPowerCard(cardId);
+    if (!card) throw new GameError("Bilinmeyen güç kartı");
+    if (table.phase !== "settled") throw new GameError("Kart Karıştırma yalnızca el sonuçlandıktan sonra kullanılır");
+    if (player.powerUsed !== null) throw new GameError("Bu tur zaten bir güç kartı kullandın");
+    const index = player.powerCards.indexOf(card.id);
+    if (index < 0) throw new GameError("Bu güç kartı envanterinde yok");
+    player.powerCards.splice(index, 1);
+    player.powerUsed = card.id;
+    player.powerPrompt = null;
+    applySettledShuffle(table, randomInt);
+    pushLog(table, `${player.name} ${card.name} güç kartıyla herkesin elini karıştırdı`);
+    return;
+  }
+  if (table.phase !== "playing") throw new GameError("Güç kartı yalnızca oyun sırasında kullanılır");
+  const player = requirePlayer(table, playerId);
+  const activeHand = player.activeHand;
+  if (activeHand === null || player.hands[activeHand]?.status !== "active") throw new GameError("Aktif elin yok");
+  if (player.powerUsed !== null) throw new GameError("Bu tur zaten bir güç kartı kullandın");
+  const card = findPowerCard(cardId);
+  if (!card) throw new GameError("Bilinmeyen güç kartı");
+  if (player.powerPrompt !== null && card.id !== player.powerPrompt) {
+    throw new GameError("Güç kartı kararı bekleniyor");
+  }
+  if (card.id === "transfer" && player.powerPrompt !== "transfer") {
+    throw new GameError("Kart yalnızca patlama anında kullanılır");
+  }
+  const index = player.powerCards.indexOf(card.id);
+  if (index < 0) throw new GameError("Bu güç kartı envanterinde yok");
+  if (card.id === "transfer") {
+    const target = nextActiveOpponent(table, player.id);
+    if (!target) throw new GameError("Aktarılacak rakip yok");
+    const targetHand = target.hands[activeHandIndex(target)];
+    const hand = player.hands[activeHand];
+    if (!hand || !targetHand) throw new GameError("Aktarılacak kart yok");
+    const movedCard = hand.cards[hand.cards.length - 1];
+    if (!movedCard) throw new GameError("Aktarılacak kart yok");
+    hand.cards.pop();
+    targetHand.cards.push(movedCard);
+    const targetTotal = handValue(targetHand.cards);
+    if (targetTotal > 21) targetHand.status = "bust";
+    else if (targetTotal === 21) targetHand.status = "stand";
+    player.powerPrompt = null;
+    player.powerCards.splice(index, 1);
+    player.powerUsed = card.id;
+    pushLog(table, `${player.name}, ${card.name} güç kartıyla son çekilen kartı ${target.name} oyuncusuna aktardı`);
+    if (hand.doubled || handValue(hand.cards) === 21) {
+      hand.status = "stand";
+      advance(table, player, now);
+    }
+    return;
+  }
+  if (card.id === "equalizer" && player.powerPrompt === "equalizer") {
+    const hand = player.hands[activeHand];
+    if (!hand) throw new GameError("Aktif el yok");
+    player.powerPrompt = null;
+    hand.status = "stand";
+    player.powerCards.splice(index, 1);
+    player.powerUsed = card.id;
+    pushLog(table, `${player.name} ${card.name} güç kartıyla batmaktan kurtuldu`);
+    advance(table, player, now);
+    return;
+  }
+  let stealTarget: Player | undefined;
+  let stolenHand: Hand | undefined;
+  let stolenCard: Card | undefined;
+  let stolenCardIndex: number | undefined;
+  if (card.id === "steal") {
+    if (typeof targetPlayerId !== "string" || targetPlayerId.length === 0) {
+      throw new GameError("Hedef oyuncu seçilmedi");
+    }
+    if (targetPlayerId === playerId) throw new GameError("Kendinden kart çalamazsın");
+    const target = table.players.find((candidate) => candidate.id === targetPlayerId);
+    if (!target) throw new GameError("Hedef oyuncu bulunamadı");
+    if (targetHandIndex === undefined) throw new GameError("Hedef el seçilmedi");
+    if (targetCardIndex === undefined) throw new GameError("Çalınacak kart seçilmedi");
+    const targetHand = target.hands[targetHandIndex];
+    if (!targetHand) throw new GameError("Hedef el bulunamadı");
+    const targetCard = targetHand.cards[targetCardIndex];
+    if (!targetCard) throw new GameError("Hedefte bu kart yok");
+    stealTarget = target;
+    stolenHand = targetHand;
+    stolenCard = targetCard;
+    stolenCardIndex = targetCardIndex;
+  }
+  if (card.id === "peek") player.seesDealer = true;
+  if (card.id === "deckpeek") player.seesDeck = true;
+  if (card.id === "betsteal") player.betStealHand = activeHand;
+  player.powerCards.splice(index, 1);
+  if (stealTarget && stolenHand && stolenCard && stolenCardIndex !== undefined) {
+    const hand = player.hands[activeHand];
+    if (!hand) throw new GameError("Aktif el yok");
+    stolenHand.cards.splice(stolenCardIndex, 1);
+    const stolenTotal = handValue(stolenHand.cards);
+    if (stolenTotal > 21) stolenHand.status = "bust";
+    else if (stolenHand.status === "bust" || stolenHand.status === "blackjack") stolenHand.status = "stand";
+    else if (stolenHand.status === "active" && stolenTotal === 21) stolenHand.status = "stand";
+    hand.cards.push(stolenCard);
+    const total = handValue(hand.cards);
+    if (total > 21) hand.status = "bust";
+    else if (total === 21) hand.status = "stand";
+    player.powerUsed = card.id;
+    pushLog(table, `${player.name}, ${stealTarget.name} oyuncusunun elinden ${cardLabel(stolenCard)} çaldı`);
+    if (hand.status !== "active") advance(table, player, now);
+    return;
+  } else if (card.id === "deckpeek") {
+    pushLog(table, `${player.name} destenin sıradaki kartlarına baktı`);
+  } else if (card.id === "peek") {
+    pushLog(table, `${player.name} krupiyenin kapalı kartına baktı`);
+  } else {
+    pushLog(table, `${player.name} ${card.name} güç kartını kullandı`);
+  }
+  player.powerUsed = card.id;
+}
+
+export function declinePower(table: Table, playerId: string, now: number): void {
+  if (table.phase !== "playing") throw new GameError("Oyun fazında değil");
+  const player = requirePlayer(table, playerId);
+  const prompt = player.powerPrompt;
+  if (prompt !== "transfer" && prompt !== "equalizer") throw new GameError("Güç kartı kararı yok");
+  const hand = player.activeHand !== null ? player.hands[player.activeHand] : undefined;
+  if (!hand || hand.status !== "active") throw new GameError("Aktif el yok");
+  player.powerPrompt = null;
+  if (prompt === "equalizer" && offerTransfer(table, player)) return;
+  hand.status = "bust";
+  pushLog(table, `${player.name} güç kartını kullanmadı`);
+  advance(table, player, now);
 }
 
 export function chat(table: Table, playerId: string, text: string): void {
@@ -501,9 +883,18 @@ export function toLobby(table: Table, actorId: string, _now: number): void {
     player.activeHand = null;
     player.insurance = null;
     player.insurancePayout = 0;
+    player.powerPoints = 0;
+    player.powerCards = [];
+    player.powerUsed = null;
+    player.powerPrompt = null;
+    player.powerNet = 0;
+    player.seesDealer = false;
+    player.seesDeck = false;
+    player.betStealHand = null;
   }
   table.dealer = { cards: [], revealed: false };
   table.shoe = [];
+  table.powerDeck = [];
   table.round = 0;
   table.phase = "lobby";
   table.deadline = null;
@@ -566,6 +957,11 @@ export function tick(table: Table, now: number): boolean {
     }
     case "playing": {
       for (const player of table.players) {
+        if (player.powerPrompt !== null) {
+          const pending = player.activeHand !== null ? player.hands[player.activeHand] : undefined;
+          if (pending && pending.status === "active") pending.status = "bust";
+          player.powerPrompt = null;
+        }
         for (const hand of player.hands) if (hand.status === "active") hand.status = "stand";
         player.activeHand = null;
       }

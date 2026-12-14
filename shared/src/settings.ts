@@ -9,6 +9,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   minBet: 10,
   maxBet: 500,
   dealerHitsSoft17: false,
+  mode: "classic",
+  powerMode: "shop",
 };
 
 function int(value: unknown, fallback: number): number {
@@ -32,5 +34,7 @@ export function normalizeSettings(
     maxBet,
     dealerHitsSoft17:
       typeof patch.dealerHitsSoft17 === "boolean" ? patch.dealerHitsSoft17 : base.dealerHitsSoft17,
+    mode: patch.mode === "classic" || patch.mode === "power" ? patch.mode : base.mode,
+    powerMode: patch.powerMode === "shop" || patch.powerMode === "deck" ? patch.powerMode : base.powerMode,
   };
 }

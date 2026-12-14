@@ -4,6 +4,9 @@ export type Card = { rank: Rank; suit: Suit };
 
 export type HandStatus = "active" | "stand" | "bust" | "blackjack";
 export type HandResult = "win" | "lose" | "push";
+export type GameMode = "classic" | "power";
+export type PowerMode = "shop" | "deck";
+export type PowerCardId = "equalizer" | "freeze" | "steal" | "transfer" | "peek" | "deckpeek" | "shuffle" | "betsteal";
 
 export type Hand = {
   cards: Card[];
@@ -26,12 +29,20 @@ export type PublicPlayer = {
   insurance: number | null;
   insurancePayout: number;
   connected: boolean;
+  powerPoints: number;
+  powerCards: PowerCardId[];
+  powerUsed: PowerCardId | null;
+  powerPrompt: PowerCardId | null;
+  powerNet: number;
 };
 
 export type Player = PublicPlayer & {
   tokenHash: string;
   socketId: string | null;
   disconnectedAt: number | null;
+  seesDealer: boolean;
+  seesDeck: boolean;
+  betStealHand: number | null;
 };
 
 export type GameSettings = {
@@ -39,6 +50,8 @@ export type GameSettings = {
   minBet: number;
   maxBet: number;
   dealerHitsSoft17: boolean;
+  mode: GameMode;
+  powerMode: PowerMode;
 };
 
 export type Phase = "lobby" | "betting" | "insurance" | "playing" | "settled" | "over";
@@ -52,13 +65,17 @@ export type Table = {
   settings: GameSettings;
   dealer: { cards: Card[]; revealed: boolean };
   shoe: Card[];
+  powerDeck: PowerCardId[];
   round: number;
   log: LogEntry[];
   deadline: number | null;
   winner?: string;
 };
 
-export type ClientTable = Omit<Table, "shoe" | "players"> & { players: PublicPlayer[] };
+export type ClientTable = Omit<Table, "shoe" | "powerDeck" | "players"> & {
+  players: PublicPlayer[];
+  deckPreview?: Card[];
+};
 
 export type TableSummary = {
   code: string;
@@ -68,6 +85,8 @@ export type TableSummary = {
   capacity: number;
   minBet: number;
   maxBet: number;
+  mode: GameMode;
+  powerMode: PowerMode;
 };
 
 export type Session = { playerId: string; token: string; code: string };
@@ -87,6 +106,9 @@ export type ClientToServerEvents = {
   hit: () => void;
   stand: () => void;
   double: () => void;
+  buyPower: (cardId: string | null) => void;
+  usePower: (cardId: string, targetPlayerId?: string, targetHandIndex?: number, targetCardIndex?: number) => void;
+  declinePower: () => void;
   nextRound: () => void;
   rebuy: () => void;
   chat: (text: string) => void;

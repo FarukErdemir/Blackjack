@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { Hand, Phase, PublicPlayer } from "shared";
-import { handValue } from "shared";
+import { findPowerCard, handValue } from "shared";
 import { formatChips, handNet, handStatusLabel, playerNet, resultClass, resultLabel, signedChips } from "../ui";
 import { CardView } from "./Card";
 
@@ -11,6 +11,8 @@ type Props = {
   phase: Phase;
   round: number;
   seatIndex: number;
+  seatCount: number;
+  power?: boolean;
 };
 
 /** Bahis/chip sayacını yumuşakça kaydırır. */
@@ -37,12 +39,31 @@ function useTween(target: number, duration = 360): number {
   return display;
 }
 
-function chipTone(bet: number): string {
-  if (bet >= 500) return "violet";
-  if (bet >= 100) return "black";
-  if (bet >= 50) return "blue";
-  if (bet >= 25) return "green";
-  return "red";
+const DENOMINATIONS = [500, 100, 50, 25, 10, 5, 1] as const;
+const CHIP_TONES: Record<number, string> = {
+  500: "violet",
+  100: "black",
+  50: "blue",
+  25: "green",
+  10: "red",
+  5: "orange",
+  1: "silver",
+};
+const MAX_STACK_CHIPS = 10;
+
+type StackChip = { value: number; tone: string };
+
+/** Bahsi büyükten küçüğe çip kırılımına ayırır (340 → 100×3, 25, 10, 5). */
+function chipBreakdown(amount: number): StackChip[] {
+  let remaining = Math.max(0, Math.trunc(amount));
+  const chips: StackChip[] = [];
+  for (const denom of DENOMINATIONS) {
+    while (remaining >= denom && chips.length < MAX_STACK_CHIPS) {
+      chips.push({ value: denom, tone: CHIP_TONES[denom] });
+      remaining -= denom;
+    }
+  }
+  return chips;
 }
 
 /** Kumar masasındaki ev plakası (home plate) bahis alanı. */
@@ -134,13 +155,15 @@ function HandView({
   );
 }
 
-export function Seat({ player, ownId, phase, round, seatIndex }: Props) {
+export function Seat({ player, ownId, phase, round, seatIndex, seatCount, power = false }: Props) {
   const own = player.id === ownId;
   const settled = phase === "settled" || phase === "over";
   const net = playerNet(player);
+  const dealSeat = power && seatCount > 0 ? (seatIndex - ((round - 1) % seatCount) + seatCount) % seatCount : seatIndex;
   // stake moves into hands after the deal; keep chips on the spot all round
   const wager = player.bet > 0 ? player.bet : player.hands.reduce((sum, hand) => sum + hand.stake, 0);
   const animatedWager = useTween(wager);
+  const stack = chipBreakdown(wager);
   const insurance = player.insurance;
   const insuranceVisible = phase === "insurance" || player.insurancePayout > 0 || (insurance ?? 0) > 0;
   const multi = player.hands.length > 1;
@@ -164,7 +187,7 @@ export function Seat({ player, ownId, phase, round, seatIndex }: Props) {
                 phase={phase}
                 player={player}
                 round={round}
-                seatIndex={seatIndex}
+                seatIndex={dealSeat}
               />
             ))}
           </div>
@@ -183,11 +206,14 @@ export function Seat({ player, ownId, phase, round, seatIndex }: Props) {
         <BetPlate />
         {wager > 0 ? (
           <>
-            <span className={`chip-stack chip-stack-${chipTone(wager)}`} key={wager} aria-hidden="true">
-              <span className="bet-chip" />
-              <span className="bet-chip" />
-              <span className="bet-chip" />
-              <span className="bet-chip" />
+            <span className="chip-stack" key={wager} aria-hidden="true">
+              {stack.map((chip, index) => (
+                <span
+                  className={`bet-chip chip-stack-${chip.tone}`}
+                  key={`${chip.value}-${index}`}
+                  style={{ "--chip-index": index, zIndex: index + 1 } as CSSProperties}
+                />
+              ))}
             </span>
             <span className="seat-bet-amount">{formatChips(animatedWager)}</span>
           </>
@@ -214,6 +240,16 @@ export function Seat({ player, ownId, phase, round, seatIndex }: Props) {
         <span className="seat-chips">
           {formatChips(player.chips)} <small>fiş</small>
         </span>
+        {power && (
+          <span className="seat-power" title="Güç puanı">
+            ✦ {player.powerPoints}
+          </span>
+        )}
+        {power && player.powerUsed && (
+          <span className="seat-power-used" title={`Bu tur kullanıldı: ${findPowerCard(player.powerUsed)?.name ?? player.powerUsed}`}>
+            ⚡
+          </span>
+        )}
         {settled && <span className={`seat-net ${net > 0 ? "positive" : net < 0 ? "negative" : ""}`}>{signedChips(net)}</span>}
       </div>
     </article>

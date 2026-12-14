@@ -24,7 +24,7 @@ export function handNet(hand: Hand): number {
 
 export function playerNet(player: PublicPlayer): number {
   const hands = player.hands.reduce((sum, hand) => sum + handNet(hand), 0);
-  return hands + player.insurancePayout - (player.insurance ?? 0);
+  return hands + player.insurancePayout - (player.insurance ?? 0) + player.powerNet;
 }
 
 export function handStatusLabel(hand: Hand): string {

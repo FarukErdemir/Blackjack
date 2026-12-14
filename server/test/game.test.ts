@@ -6,6 +6,11 @@ import {
   GRACE_MS,
   INSURANCE_MS,
   PLAY_MS,
+  POWER_BLACKJACK_POINTS,
+  POWER_CARDS,
+  POWER_DECK_COPIES,
+  POWER_DECK_COST,
+  POWER_WIN_POINTS,
   SETTLE_MS,
   SHOE_SIZE,
   createShoe,
@@ -20,9 +25,11 @@ import {
   GameError,
   addPlayer,
   attach,
+  buyPower,
   chat,
   createTable,
   deal,
+  declinePower,
   detach,
   double,
   endGame,
@@ -40,6 +47,7 @@ import {
   tick,
   toLobby,
   updateSettings,
+  usePower,
 } from "../src/game";
 
 const NOW = 1_700_000_000_000;
@@ -159,9 +167,12 @@ test("createTable varsayılanları ve ayar normalizasyonu", () => {
     minBet: 10,
     maxBet: 500,
     dealerHitsSoft17: false,
+    mode: "classic",
+    powerMode: "shop",
   });
   assert.deepEqual(table.dealer, { cards: [], revealed: false });
   assert.deepEqual(table.shoe, []);
+  assert.deepEqual(table.powerDeck, []);
   assert.equal(table.round, 0);
   assert.deepEqual(table.log, []);
   assert.equal(table.deadline, null);
@@ -173,7 +184,14 @@ test("createTable varsayılanları ve ayar normalizasyonu", () => {
     minBet: 50,
     maxBet: 500,
     dealerHitsSoft17: false,
+    mode: "classic",
+    powerMode: "shop",
   });
+  const bogus = createTable("ABC236", {
+    mode: "power",
+    powerMode: "bogus" as GameSettings["powerMode"],
+  });
+  assert.equal(bogus.settings.powerMode, "shop");
 });
 
 test("addPlayer isim, renk, kapasite ve lobi kuralları", () => {
@@ -187,6 +205,9 @@ test("addPlayer isim, renk, kapasite ve lobi kuralları", () => {
   assert.equal(p1.disconnectedAt, null);
   assert.equal(p1.insurance, null);
   assert.equal(p1.insurancePayout, 0);
+  assert.equal(p1.powerPoints, 0);
+  assert.deepEqual(p1.powerCards, []);
+  assert.equal(p1.powerUsed, null);
   assert.deepEqual(p1.hands, []);
   assert.equal(p1.activeHand, null);
 
@@ -252,9 +273,14 @@ test("updateSettings yalnızca lobide, kayıtlı oyuncu tarafından ve normalize
     minBet: 100,
     maxBet: 100_000,
     dealerHitsSoft17: false,
+    mode: "classic",
+    powerMode: "shop",
   });
-  updateSettings(table, "p2", { dealerHitsSoft17: true });
+  updateSettings(table, "p2", { dealerHitsSoft17: true, mode: "power" });
   assert.equal(table.settings.dealerHitsSoft17, true);
+  assert.equal(table.settings.mode, "power");
+  updateSettings(table, "p2", { powerMode: "deck" });
+  assert.equal(table.settings.powerMode, "deck");
 
   assert.throws(() => updateSettings(table, "p3", { minBet: 10 }), GameError);
   start(table, "p1", NOW, seeded(9));
@@ -694,23 +720,23 @@ test("blackjack 3:2 ve floor yuvarlama; krupiye bust tüm canlı ellere öder", 
   assert.equal(bust.players[1].chips, 1010);
 });
 
-test("paralel oyuncular birbirini beklemez; sırasız aksiyon reddedilir", () => {
+test("oyuncular sırayla oynar; sırası olmayan aksiyon reddedilir", () => {
   const table = makeTable();
   seatTwo(table);
   startAndDeal(table, [c("10"), c("5"), c("6"), c("6"), c("6"), c("10"), c("10"), c("5")]);
-  hit(table, "p2", NOW);
-  assert.equal(total(table, 1), 21);
-  assert.equal(table.players[1].activeHand, null);
   assert.equal(table.players[0].activeHand, 0);
-  assert.equal(table.phase, "playing");
+  assert.equal(table.players[1].activeHand, null);
   assert.throws(() => hit(table, "p2", NOW), GameError);
 
   stand(table, "p1", NOW);
+  assert.equal(table.players[0].activeHand, null);
+  assert.equal(table.players[1].activeHand, 0);
+  assert.throws(() => hit(table, "p1", NOW), GameError);
+
+  stand(table, "p2", NOW);
   assert.equal(table.phase, "settled");
-  assert.equal(table.players[0].hands[0].result, "lose");
-  assert.equal(table.players[1].hands[0].result, "push");
-  assert.equal(table.players[0].chips, 990);
-  assert.equal(table.players[1].chips, 1000);
+  assert.equal(table.players[0].activeHand, null);
+  assert.equal(table.players[1].activeHand, null);
   assert.throws(() => hit(table, "p1", NOW), GameError);
 });
 
@@ -904,6 +930,8 @@ test("restart fişleri sıfırlar, ayarları ve oyuncuları korur", () => {
     minBet: 20,
     maxBet: 200,
     dealerHitsSoft17: false,
+    mode: "classic",
+    powerMode: "shop",
   });
   assert.deepEqual([table.players[0].tokenHash, table.players[1].tokenHash], tokens);
   assert.deepEqual([table.players[0].socketId, table.players[1].socketId], sockets);
@@ -941,6 +969,8 @@ test("toLobby oyuncuları ve ayarları korur, fişleri sıfırlar", () => {
     minBet: 20,
     maxBet: 200,
     dealerHitsSoft17: false,
+    mode: "classic",
+    powerMode: "shop",
   });
   assert.equal(table.players.length, 2);
   assert.equal("winner" in table, false);
@@ -1081,6 +1111,585 @@ test("chat trim, 200 karakter, her fazda açık; log son 60 kayıt", () => {
   assert.equal(game.log.at(-1)?.chat, true);
 });
 
+test("güç modunda kazanılan el puan kazandırır, klasik modda kazandırmaz", () => {
+  const power = makeTable({ mode: "power" });
+  seatTwo(power);
+  startAndDeal(power, [c("10"), c("8"), c("9"), c("8"), c("10"), c("8")]);
+  stand(power, "p1", NOW);
+  stand(power, "p2", NOW);
+  assert.equal(power.players[0].hands[0].result, "win");
+  assert.equal(power.players[1].hands[0].result, "lose");
+  assert.equal(power.players[0].powerPoints, POWER_WIN_POINTS);
+  assert.equal(power.players[1].powerPoints, 0);
+
+  const blackjack = makeTable({ mode: "power" });
+  seatTwo(blackjack);
+  startAndDeal(blackjack, [c("A"), c("9"), c("K"), c("8"), c("6"), c("10")]);
+  stand(blackjack, "p2", NOW);
+  assert.equal(blackjack.players[0].hands[0].result, "win");
+  assert.equal(blackjack.players[0].powerPoints, POWER_BLACKJACK_POINTS);
+  assert.equal(blackjack.players[1].powerPoints, 0);
+
+  const classic = makeTable();
+  seatTwo(classic);
+  startAndDeal(classic, [c("10"), c("8"), c("9"), c("8"), c("10"), c("8")]);
+  stand(classic, "p1", NOW);
+  stand(classic, "p2", NOW);
+  assert.equal(classic.players[0].hands[0].result, "win");
+  assert.equal(classic.players[0].powerPoints, 0);
+});
+
+test("güç kartı dükkânı puan düşer, doğru fazı ve modu ister", () => {
+  const classic = makeTable();
+  seatTwo(classic);
+  start(classic, "p1", NOW, seeded(31));
+  classic.players[0].powerPoints = 10;
+  assert.throws(() => buyPower(classic, "p1", "equalizer", NOW), /güç kartları kapalı/);
+
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(32));
+  assert.throws(() => buyPower(table, "p1", "equalizer", NOW), /Yeterli güç puanın yok/);
+  assert.throws(() => buyPower(table, "p1", "bilinmeyen", NOW), /Bilinmeyen güç kartı/);
+
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "equalizer", NOW);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.deepEqual(table.players[0].powerCards, ["equalizer"]);
+  assert.ok(table.log.at(-1)?.text.includes("Eşitleme güç kartı aldı"));
+  assert.throws(() => buyPower(table, "p1", "freeze", NOW), /Yeterli güç puanın yok/);
+  assert.throws(() => usePower(table, "p1", "equalizer", NOW), /oyun sırasında/);
+
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("8"), c("7"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(33));
+  assert.throws(() => buyPower(table, "p1", "equalizer", NOW), /bahis turunda/);
+  assert.throws(() => usePower(table, "p1", "bilinmeyen", NOW), /Bilinmeyen güç kartı/);
+  assert.throws(() => usePower(table, "p1", "freeze", NOW), /envanterinde yok/);
+  assert.throws(() => usePower(table, "p2", "freeze", NOW), /Aktif elin yok/);
+
+  usePower(table, "p1", "equalizer", NOW);
+  assert.equal(table.players[0].powerUsed, "equalizer");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.ok(table.log.at(-1)?.text.includes("Eşitleme güç kartını kullandı"));
+  assert.throws(() => usePower(table, "p1", "equalizer", NOW), /zaten bir güç kartı/);
+});
+
+test("Eşitleme batmayı engeller ve eli kazandırır", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(34));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "equalizer", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("8"), c("7"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(35));
+  usePower(table, "p1", "equalizer", NOW);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[0].hands[0].payout, 20);
+  assert.equal(table.players[1].hands[0].result, "lose");
+  assert.equal(table.players[0].chips, 1010);
+  assert.equal(table.players[0].powerPoints, POWER_WIN_POINTS);
+
+  const bust = makeTable({ mode: "power" });
+  seatTwo(bust);
+  start(bust, "p1", NOW, seeded(36));
+  bust.players[0].powerPoints = 4;
+  buyPower(bust, "p1", "equalizer", NOW);
+  setBet(bust, "p1", 10);
+  setBet(bust, "p2", 10);
+  stack(bust, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10"), c("10")]);
+  deal(bust, "p1", NOW, seeded(37));
+  usePower(bust, "p1", "equalizer", NOW);
+  hit(bust, "p1", NOW);
+  stand(bust, "p2", NOW);
+  assert.equal(bust.players[0].hands[0].status, "stand");
+  assert.equal(bust.players[0].hands[0].result, "win");
+  assert.equal(bust.players[0].hands[0].payout, 20);
+  assert.equal(bust.players[0].powerPoints, POWER_WIN_POINTS);
+});
+
+test("Eşitleme patlama anında sorulur, kabul edince batmaz", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(59));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "equalizer", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(60));
+  hit(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, "equalizer");
+  assert.equal(table.players[0].hands[0].status, "active");
+  assert.equal(table.players[0].hands[0].cards.length, 3);
+  assert.throws(() => stand(table, "p1", NOW), /kararı bekleniyor/);
+  usePower(table, "p1", "equalizer", NOW);
+  assert.equal(table.players[0].powerPrompt, null);
+  assert.equal(table.players[0].powerUsed, "equalizer");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.equal(table.players[0].hands[0].status, "stand");
+  assert.equal(table.players[1].activeHand, 0);
+  assert.ok(table.log.at(-1)?.text.includes("batmaktan kurtuldu"));
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[0].hands[0].payout, 20);
+});
+
+test("Eşitleme reddedilince el batar", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(61));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "equalizer", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(62));
+  hit(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, "equalizer");
+  declinePower(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, null);
+  assert.equal(table.players[0].powerUsed, null);
+  assert.deepEqual(table.players[0].powerCards, ["equalizer"]);
+  assert.equal(table.players[0].hands[0].status, "bust");
+  assert.equal(table.players[0].activeHand, null);
+  assert.equal(table.players[1].activeHand, 0);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "lose");
+  assert.equal(table.players[0].hands[0].payout, 0);
+});
+
+test("Krupiye Kilidi krupiyenin kart çekmesini durdurur", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(38));
+  table.players[0].powerPoints = 3;
+  buyPower(table, "p1", "freeze", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("8"), c("8"), c("10"), c("6")]);
+  deal(table, "p1", NOW, seeded(39));
+  usePower(table, "p1", "freeze", NOW);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.dealer.cards.length, 2);
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[1].hands[0].result, "win");
+  assert.equal(table.players[0].chips, 1010);
+  assert.equal(table.players[1].chips, 1010);
+  assert.equal(table.players[0].powerPoints, POWER_WIN_POINTS);
+  assert.equal(table.players[1].powerPoints, POWER_WIN_POINTS);
+
+  const control = makeTable();
+  seatTwo(control);
+  startAndDeal(control, [c("10"), c("9"), c("8"), c("8"), c("10"), c("6")]);
+  stand(control, "p1", NOW);
+  stand(control, "p2", NOW);
+  assert.equal(control.dealer.cards.length, 3);
+  assert.equal(control.players[0].hands[0].result, "push");
+  assert.equal(control.players[1].hands[0].result, "lose");
+});
+
+test("Kart Hırsızı rakibin elinden seçilen kartı çalar", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(45));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "steal", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("5"), c("6"), c("8"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(46));
+  assert.throws(() => usePower(table, "p1", "steal", NOW), /Hedef oyuncu seçilmedi/);
+  assert.throws(() => usePower(table, "p1", "steal", NOW, "p2"), /Hedef el seçilmedi/);
+  assert.throws(() => usePower(table, "p1", "steal", NOW, "p2", 0), /Çalınacak kart seçilmedi/);
+  assert.throws(() => usePower(table, "p1", "steal", NOW, "p1", 0, 0), /Kendinden kart çalamazsın/);
+  assert.throws(() => usePower(table, "p1", "steal", NOW, "p2", 9, 0), /Hedef el bulunamadı/);
+  assert.throws(() => usePower(table, "p1", "steal", NOW, "p2", 0, 9), /Hedefte bu kart yok/);
+  usePower(table, "p1", "steal", NOW, "p2", 0, 0);
+  assert.equal(table.players[0].powerUsed, "steal");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.deepEqual(table.players[1].powerCards, []);
+  assert.deepEqual(table.players[0].hands[0].cards.map((card) => card.rank), ["10", "6", "5"]);
+  assert.deepEqual(table.players[1].hands[0].cards.map((card) => card.rank), ["8"]);
+  assert.equal(table.players[0].hands[0].status, "stand");
+  assert.equal(table.players[0].activeHand, null);
+  assert.equal(table.players[1].activeHand, 0);
+  assert.ok(table.log.at(-1)?.text.includes("5 maça çaldı"));
+});
+
+test("Kart Aktarımı patlamada sorar, kabul edince son kartı sonraki rakibe aktarır", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(47));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "transfer", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(48));
+  assert.throws(() => usePower(table, "p1", "transfer", NOW), /patlama anında/);
+  hit(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, "transfer");
+  assert.equal(table.players[0].hands[0].status, "active");
+  assert.equal(total(table, 0), 26);
+  assert.throws(() => stand(table, "p1", NOW), /kararı bekleniyor/);
+  usePower(table, "p1", "transfer", NOW);
+  assert.equal(table.players[0].powerPrompt, null);
+  assert.equal(table.players[0].powerUsed, "transfer");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.deepEqual(table.players[0].hands[0].cards, [c("10"), c("6")]);
+  assert.equal(table.players[0].hands[0].status, "active");
+  assert.deepEqual(table.players[1].hands[0].cards, [c("2"), c("3"), c("10")]);
+  assert.equal(table.players[1].hands[0].status, "active");
+  assert.ok(table.log.at(-1)?.text.includes("aktardı"));
+  stand(table, "p1", NOW);
+  assert.equal(table.players[1].activeHand, 0);
+});
+
+test("Kart Aktarımı reddedilince kart tükenmez, süre dolunca otomatik batar", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(49));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "transfer", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(50));
+  hit(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, "transfer");
+  declinePower(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, null);
+  assert.equal(table.players[0].powerUsed, null);
+  assert.deepEqual(table.players[0].powerCards, ["transfer"]);
+  assert.equal(table.players[0].hands[0].status, "bust");
+  assert.equal(table.players[0].activeHand, null);
+  assert.equal(table.players[1].activeHand, 0);
+
+  const timeoutTable = makeTable({ mode: "power" });
+  seatTwo(timeoutTable);
+  start(timeoutTable, "p1", NOW, seeded(51));
+  timeoutTable.players[0].powerPoints = 4;
+  buyPower(timeoutTable, "p1", "transfer", NOW);
+  setBet(timeoutTable, "p1", 10);
+  setBet(timeoutTable, "p2", 10);
+  stack(timeoutTable, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
+  deal(timeoutTable, "p1", NOW, seeded(52));
+  hit(timeoutTable, "p1", NOW);
+  assert.equal(timeoutTable.players[0].powerPrompt, "transfer");
+  tick(timeoutTable, timeoutTable.deadline!);
+  assert.equal(timeoutTable.players[0].powerPrompt, null);
+  assert.equal(timeoutTable.players[0].hands[0].status, "bust");
+  assert.equal(timeoutTable.phase, "settled");
+});
+
+test("Kart Aktarımı ikiye katlama patlamasında da sorar ve el durur", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(53));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "transfer", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(54));
+  double(table, "p1", NOW);
+  assert.equal(table.players[0].powerPrompt, "transfer");
+  assert.equal(table.players[0].hands[0].doubled, true);
+  assert.equal(table.players[0].hands[0].stake, 20);
+  assert.equal(table.players[0].hands[0].status, "active");
+  usePower(table, "p1", "transfer", NOW);
+  assert.equal(table.players[0].hands[0].status, "stand");
+  assert.deepEqual(table.players[0].hands[0].cards, [c("10"), c("6")]);
+  assert.equal(table.players[0].activeHand, null);
+  assert.equal(table.players[1].activeHand, 0);
+});
+
+test("Krupiye Gözcüsü kapalı kartı yalnızca kullanana gösterir", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(55));
+  table.players[0].powerPoints = 3;
+  buyPower(table, "p1", "peek", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(56));
+  assert.equal(toClient(table, "p1").dealer.cards.length, 1);
+  assert.equal(toClient(table, "p2").dealer.cards.length, 1);
+  usePower(table, "p1", "peek", NOW);
+  assert.equal(table.players[0].seesDealer, true);
+  assert.equal(table.dealer.revealed, false);
+  assert.equal(table.players[0].powerUsed, "peek");
+  assert.deepEqual(table.players[0].powerCards, []);
+  const ownView = toClient(table, "p1");
+  assert.equal(ownView.dealer.cards.length, 2);
+  assert.equal(ownView.dealer.revealed, true);
+  assert.equal(toClient(table, "p2").dealer.cards.length, 1);
+  assert.equal(toClient(table, "p2").dealer.revealed, false);
+  assert.equal(toClient(table).dealer.cards.length, 1);
+  assert.ok(table.log.at(-1)?.text.includes("kapalı kartına baktı"));
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  nextRound(table, "p1", NOW);
+  assert.equal(table.players[0].seesDealer, false);
+  assert.equal(toClient(table, "p1").dealer.cards.length, 0);
+  assert.equal(toClient(table, "p1").dealer.revealed, false);
+});
+
+test("güç destesi sabit ücretle rastgele kart çeker ve boşalınca yenilenir", () => {
+  const table = makeTable({ mode: "power", powerMode: "deck" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(40));
+  const deckSize = POWER_CARDS.length * POWER_DECK_COPIES;
+  assert.equal(table.powerDeck.length, deckSize);
+  for (const card of POWER_CARDS) {
+    assert.equal(table.powerDeck.filter((id) => id === card.id).length, POWER_DECK_COPIES);
+  }
+  assert.equal(JSON.stringify(toClient(table)).includes("powerDeck"), false);
+
+  table.players[0].powerPoints = 10;
+  const top = table.powerDeck.at(-1)!;
+  buyPower(table, "p1", null, NOW);
+  assert.equal(table.players[0].powerPoints, 10 - POWER_DECK_COST);
+  assert.deepEqual(table.players[0].powerCards, [top]);
+  assert.equal(table.powerDeck.length, deckSize - 1);
+  assert.ok(table.log.at(-1)?.text.includes("desteden"));
+
+  // Deste modunda oyuncunun seçtiği kart kimliği yok sayılır; yine üstteki kart çekilir.
+  buyPower(table, "p1", "equalizer", NOW);
+  assert.equal(table.players[0].powerPoints, 10 - POWER_DECK_COST * 2);
+  assert.equal(table.players[0].powerCards.length, 2);
+  assert.equal(table.powerDeck.length, deckSize - 2);
+
+  table.powerDeck = [];
+  table.players[0].powerPoints = POWER_DECK_COST;
+  buyPower(table, "p1", null, NOW, seeded(41));
+  assert.equal(table.powerDeck.length, deckSize - 1);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.throws(() => buyPower(table, "p1", null, NOW), /Yeterli güç puanın yok/);
+
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10")]);
+  deal(table, "p1", NOW, seeded(42));
+  table.players[0].powerPoints = 10;
+  assert.throws(() => buyPower(table, "p1", null, NOW), /bahis turunda/);
+});
+
+test("desteden çekilen kart yalnızca sırası gelen oyuncuda kullanılır", () => {
+  const table = makeTable({ mode: "power", powerMode: "deck" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(43));
+  table.players[0].powerPoints = POWER_DECK_COST;
+  table.powerDeck = ["freeze"];
+  buyPower(table, "p1", null, NOW);
+  assert.deepEqual(table.players[0].powerCards, ["freeze"]);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.throws(() => usePower(table, "p1", "freeze", NOW), /oyun sırasında/);
+
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("9"), c("8"), c("8"), c("10"), c("6")]);
+  deal(table, "p1", NOW, seeded(44));
+  assert.throws(() => usePower(table, "p2", "freeze", NOW), /Aktif elin yok/);
+  assert.equal(table.players[1].activeHand, null);
+
+  usePower(table, "p1", "freeze", NOW);
+  assert.equal(table.players[0].powerUsed, "freeze");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.ok(table.log.at(-1)?.text.includes("Krupiye Kilidi güç kartını kullandı"));
+});
+
+test("Deste Gözcüsü sıradaki 5 kartı yalnızca kullanana gösterir ve günceller", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(57));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "deckpeek", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [
+    c("10"), c("9"), c("6"), c("8"), c("10"), c("10"),
+    c("2", "h"), c("K", "d"), c("7", "c"), c("4", "s"), c("3", "h"), c("9", "c"), c("8", "d"),
+  ]);
+  deal(table, "p1", NOW, seeded(58));
+  assert.equal(toClient(table, "p1").deckPreview, undefined);
+  usePower(table, "p1", "deckpeek", NOW);
+  assert.equal(table.players[0].seesDeck, true);
+  assert.equal(table.players[0].powerUsed, "deckpeek");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.deepEqual(toClient(table, "p1").deckPreview, [
+    c("2", "h"), c("K", "d"), c("7", "c"), c("4", "s"), c("3", "h"),
+  ]);
+  assert.equal(toClient(table, "p2").deckPreview, undefined);
+  assert.equal(toClient(table).deckPreview, undefined);
+  assert.ok(table.log.at(-1)?.text.includes("destenin sıradaki kartlarına baktı"));
+  hit(table, "p1", NOW);
+  assert.deepEqual(toClient(table, "p1").deckPreview, [
+    c("K", "d"), c("7", "c"), c("4", "s"), c("3", "h"), c("9", "c"),
+  ]);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  nextRound(table, "p1", NOW);
+  assert.equal(table.players[0].seesDeck, false);
+  assert.equal(toClient(table, "p1").deckPreview, undefined);
+});
+
+test("Kart Karıştırma el sonuçlarını yeniden hesaplar ve eski kazancı geri alır", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(70));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "shuffle", NOW);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.deepEqual(table.players[0].powerCards, ["shuffle"]);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("8"), c("9"), c("7"), c("10"), c("7")]);
+  deal(table, "p1", NOW, seeded(71));
+  assert.throws(() => usePower(table, "p1", "shuffle", NOW), /el sonuçlandıktan sonra/);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[0].chips, 1010);
+  assert.equal(table.players[0].powerPoints, POWER_WIN_POINTS);
+  assert.equal(table.players[1].hands[0].result, "lose");
+  assert.equal(table.players[1].chips, 990);
+
+  const swaps = [2, 0, 0];
+  const rigged: RandomInt = (max) => {
+    assert.ok(swaps.length > 0, `beklenmeyen randomInt(${max})`);
+    return swaps.shift()!;
+  };
+  usePower(table, "p1", "shuffle", NOW, undefined, undefined, undefined, rigged);
+  assert.equal(table.phase, "settled");
+  assert.deepEqual(table.players[0].hands[0].cards, [c("9"), c("7")]);
+  assert.deepEqual(table.players[1].hands[0].cards, [c("10"), c("8")]);
+  assert.equal(table.players[0].hands[0].result, "lose");
+  assert.equal(table.players[0].hands[0].payout, 0);
+  assert.equal(table.players[1].hands[0].result, "win");
+  assert.equal(table.players[1].hands[0].payout, 20);
+  assert.equal(table.players[0].chips, 990);
+  assert.equal(table.players[1].chips, 1010);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.equal(table.players[1].powerPoints, POWER_WIN_POINTS);
+  assert.equal(table.players[0].powerUsed, "shuffle");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.ok(table.log.at(-1)?.text.includes("herkesin elini karıştırdı"));
+  assert.throws(() => usePower(table, "p1", "shuffle", NOW), /zaten bir güç kartı/);
+});
+
+test("Kart Karıştırma 2 ve 4 kartlı elleri sayılarını koruyarak karıştırır", () => {
+  const table = makeTable({ mode: "power" });
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(72));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "shuffle", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  stack(table, [c("10"), c("2"), c("8"), c("3"), c("10"), c("7"), c("4"), c("5")]);
+  deal(table, "p1", NOW, seeded(73));
+  stand(table, "p1", NOW);
+  hit(table, "p2", NOW);
+  hit(table, "p2", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].cards.length, 2);
+  assert.equal(table.players[1].hands[0].cards.length, 4);
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[1].hands[0].result, "lose");
+
+  usePower(table, "p1", "shuffle", NOW, undefined, undefined, undefined, () => 0);
+  const p1 = table.players[0].hands[0];
+  const p2 = table.players[1].hands[0];
+  assert.equal(p1.cards.length, 2);
+  assert.equal(p2.cards.length, 4);
+  assert.deepEqual(p1.cards, [c("8"), c("2")]);
+  assert.deepEqual(p2.cards, [c("3"), c("4"), c("5"), c("10")]);
+  assert.equal(p1.result, "lose");
+  assert.equal(p2.result, "lose");
+  assert.equal(table.players[0].chips, 990);
+  assert.equal(table.players[1].chips, 990);
+  assert.equal(table.players[0].powerPoints, 0);
+});
+
+test("Bahis Hırsızı kazanınca her rakipten kendi bahsi kadar çalar", () => {
+  const table = makeTable({ mode: "power" });
+  seat(table, "p1");
+  seat(table, "p2");
+  seat(table, "p3");
+  start(table, "p1", NOW, seeded(74));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "betsteal", NOW);
+  assert.deepEqual(table.players[0].powerCards, ["betsteal"]);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  setBet(table, "p3", 10);
+  stack(table, [c("10"), c("8"), c("8"), c("9"), c("7"), c("7"), c("10"), c("7")]);
+  deal(table, "p1", NOW, seeded(75));
+  usePower(table, "p1", "betsteal", NOW);
+  assert.equal(table.players[0].powerUsed, "betsteal");
+  assert.deepEqual(table.players[0].powerCards, []);
+  assert.ok(table.log.at(-1)?.text.includes("Bahis Hırsızı güç kartını kullandı"));
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  stand(table, "p3", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[1].hands[0].result, "lose");
+  assert.equal(table.players[2].hands[0].result, "lose");
+  assert.equal(table.players[0].chips, 1030);
+  assert.equal(table.players[1].chips, 980);
+  assert.equal(table.players[2].chips, 980);
+  assert.equal(table.players[0].powerNet, 20);
+  assert.equal(table.players[1].powerNet, -10);
+  assert.equal(table.players[2].powerNet, -10);
+  assert.equal(table.players[0].powerPoints, POWER_WIN_POINTS);
+});
+
+test("Bahis Hırsızı kaybedince her rakibe kendi bahsi kadar öder", () => {
+  const table = makeTable({ mode: "power" });
+  seat(table, "p1");
+  seat(table, "p2");
+  seat(table, "p3");
+  start(table, "p1", NOW, seeded(76));
+  table.players[0].powerPoints = 4;
+  buyPower(table, "p1", "betsteal", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  setBet(table, "p3", 10);
+  stack(table, [c("10"), c("9"), c("9"), c("8"), c("8"), c("8"), c("10"), c("9")]);
+  deal(table, "p1", NOW, seeded(77));
+  usePower(table, "p1", "betsteal", NOW);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  stand(table, "p3", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "lose");
+  assert.equal(table.players[0].chips, 970);
+  assert.equal(table.players[1].chips, 1000);
+  assert.equal(table.players[2].chips, 1000);
+  assert.equal(table.players[0].powerNet, -20);
+  assert.equal(table.players[1].powerNet, 10);
+  assert.equal(table.players[2].powerNet, 10);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.ok(table.log.some((entry) => entry.text.includes("her rakibe")));
+});
+
 test("log ve istemci görünümü shoe, token, socket ve kapalı kartı sızdırmaz", () => {
   const table = makeTable();
   seatTwo(table);
@@ -1091,6 +1700,7 @@ test("log ve istemci görünümü shoe, token, socket ve kapalı kartı sızdır
   assert.equal(hiddenView.dealer.cards[0].rank, "6");
   const serialized = JSON.stringify(hiddenView);
   assert.equal(serialized.includes("shoe"), false);
+  assert.equal(serialized.includes("powerDeck"), false);
   assert.equal(serialized.includes("tokenHash"), false);
   assert.equal(serialized.includes("socketId"), false);
   assert.equal(serialized.includes("disconnectedAt"), false);

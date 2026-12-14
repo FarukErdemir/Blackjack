@@ -28,24 +28,37 @@ function publicPlayer(player: PublicPlayer): PublicPlayer {
     insurance: player.insurance,
     insurancePayout: player.insurancePayout,
     connected: player.connected,
+    powerPoints: player.powerPoints,
+    powerCards: [...player.powerCards],
+    powerUsed: player.powerUsed,
+    powerPrompt: player.powerPrompt,
+    powerNet: player.powerNet,
   };
 }
 
-export function toClient(table: Table): ClientTable {
-  const dealerCards = table.dealer.revealed
+export function toClient(table: Table, viewerId?: string): ClientTable {
+  const viewer =
+    viewerId === undefined ? undefined : table.players.find((player) => player.id === viewerId);
+  const revealed = table.dealer.revealed || viewer?.seesDealer === true;
+  const dealerCards = revealed
     ? table.dealer.cards.map(cloneCard)
     : table.dealer.cards.slice(0, 1).map(cloneCard);
+  const deckPreview =
+    viewer?.seesDeck === true
+      ? table.shoe.slice(-5).reverse().map(cloneCard)
+      : undefined;
 
   return {
     code: table.code,
     phase: table.phase,
     players: table.players.map(publicPlayer),
     settings: { ...table.settings },
-    dealer: { cards: dealerCards, revealed: table.dealer.revealed },
+    dealer: { cards: dealerCards, revealed },
     round: table.round,
     log: table.log.map((entry) => ({ ...entry })),
     deadline: table.deadline,
     ...(table.winner !== undefined ? { winner: table.winner } : {}),
+    ...(deckPreview !== undefined ? { deckPreview } : {}),
   };
 }
 
@@ -58,5 +71,7 @@ export function toSummary(table: Table): TableSummary {
     capacity: 4,
     minBet: table.settings.minBet,
     maxBet: table.settings.maxBet,
+    mode: table.settings.mode,
+    powerMode: table.settings.powerMode,
   };
 }

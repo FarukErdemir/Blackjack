@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import type { ClientTable, PublicPlayer } from "shared";
-import { handValue, isSoft } from "shared";
+import type { Card, ClientTable, PublicPlayer } from "shared";
+import { cardLabel, handValue, isSoft } from "shared";
 import type { GameSocket } from "../socket";
 import { PHASE_LABEL, formatChips } from "../ui";
 import { Actions } from "./Actions";
@@ -32,6 +32,8 @@ const TRAY_STACKS = [
   { value: 100, tone: "black" },
   { value: 500, tone: "violet" },
 ] as const;
+
+const SUIT_SYMBOL: Record<Card["suit"], string> = { s: "♠", h: "♥", d: "♦", c: "♣" };
 
 function Icon({ name }: { name: IconName }) {
   return (
@@ -73,6 +75,9 @@ function FeltPrint({ table }: { table: ClientTable }) {
       </svg>
       <span className="felt-rule">
         KRUPİYE 16'DA ÇEKMELİ · {rule} · BAHİS {formatChips(table.settings.minBet)}–{formatChips(table.settings.maxBet)} FİŞ
+        {table.settings.mode === "power"
+          ? ` · GÜÇ · ${table.settings.powerMode === "deck" ? "DESTE" : "MAĞAZA"}`
+          : ""}
       </span>
     </div>
   );
@@ -123,7 +128,7 @@ function useDealAnimation(feltRef: RefObject<HTMLDivElement | null>) {
           },
           { transform: "translate(0, 0) rotate(0) scale(1)", opacity: 1, offset: 1 },
         ],
-        { duration: 820, delay: index * 190, easing: "cubic-bezier(.2,.85,.25,1)", fill: "backwards" },
+        { duration: 900, delay: index * 320, easing: "cubic-bezier(.2,.85,.25,1)", fill: "backwards" },
       );
     });
   });
@@ -135,17 +140,20 @@ function DealerArea({ table }: { table: ClientTable }) {
   const shown: CardFace[] = revealed ? cards : cards.length > 0 ? [cards[0], "hidden"] : [];
   const total = handValue(cards);
   const totalLabel = revealed ? String(total) : cards.length > 0 ? `${handValue([cards[0]])} + ?` : "—";
-  const note = revealed
-    ? total > 21
-      ? "battı"
-      : cards.length === 2 && total === 21
-        ? "blackjack"
-        : isSoft(cards)
-          ? `yumuşak ${total}`
-          : "durdu"
-    : cards.length > 0
-      ? "kapalı kart"
-      : "bekliyor";
+  const peeking = revealed && table.phase === "playing";
+  const note = peeking
+    ? "kapalı kart açık"
+    : revealed
+      ? total > 21
+        ? "battı"
+        : cards.length === 2 && total === 21
+          ? "blackjack"
+          : isSoft(cards)
+            ? `yumuşak ${total}`
+            : "durdu"
+      : cards.length > 0
+        ? "kapalı kart"
+        : "bekliyor";
 
   return (
     <div className="dealer-area" aria-label="Krupiye">
@@ -452,21 +460,23 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
             <DealerArea table={table} />
 
             <div className="players">
-              {table.players.map((player, index) => (
+              {Array.from({ length: emptySeats }, (_, index) => (
+                <div className="seat seat-empty" key={`empty-${index}`} aria-hidden="true">
+                  <BetPlate ghost />
+                  <span>Boş koltuk</span>
+                </div>
+              ))}
+              {[...table.players].reverse().map((player, reversedIndex) => (
                 <Seat
                   key={player.id}
                   player={player}
                   ownId={ownId}
                   phase={table.phase}
                   round={table.round}
-                  seatIndex={index}
+                  seatIndex={table.players.length - 1 - reversedIndex}
+                  seatCount={table.players.length}
+                  power={table.settings.mode === "power"}
                 />
-              ))}
-              {Array.from({ length: emptySeats }, (_, index) => (
-                <div className="seat seat-empty" key={`empty-${index}`} aria-hidden="true">
-                  <BetPlate ghost />
-                  <span>Boş koltuk</span>
-                </div>
               ))}
             </div>
           </div>
@@ -474,8 +484,31 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
       </section>
 
       <section className="console" aria-label="Oyun paneli">
+        {table.phase === "playing" && table.deckPreview && table.deckPreview.length > 0 && (
+          <div className="deck-preview" role="status" aria-label="Deste Gözcüsü: sıradaki kartlar">
+            <span className="deck-preview-label">Deste sırası</span>
+            {table.deckPreview.map((card, index) => (
+              <span
+                className={`deck-preview-card${card.suit === "h" || card.suit === "d" ? " deck-preview-red" : ""}`}
+                key={`${card.rank}-${card.suit}-${index}`}
+                title={cardLabel(card)}
+              >
+                {card.rank}
+                {SUIT_SYMBOL[card.suit]}
+              </span>
+            ))}
+          </div>
+        )}
         {panel}
         <div className="console-meta">
+          {table.settings.mode === "power" && (
+            <>
+              <span className="mode-badge">
+                ✦ Güç · {table.settings.powerMode === "deck" ? "Deste" : "Mağaza"}
+              </span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <span>Bahis {formatChips(table.settings.minBet)}–{formatChips(table.settings.maxBet)} fiş</span>
           <span aria-hidden="true">·</span>
           <span>{table.players.length}/4 oyuncu</span>

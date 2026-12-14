@@ -168,6 +168,7 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
                   <article className={`table-card ${canJoin ? "joinable" : ""}`} key={table.code}>
                     <div className="table-card-main">
                       <span className="table-code">{table.code}</span>
+                      {table.mode === "power" && <span className="mode-badge">✦ Güç · {table.powerMode === "deck" ? "Deste" : "Mağaza"}</span>}
                       <span className={`phase-pill phase-${table.phase}`}>{PHASE_SHORT[table.phase]}</span>
                     </div>
                     <div className="table-card-meta">

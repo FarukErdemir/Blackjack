@@ -154,7 +154,7 @@ export function App() {
       if (added > 0 && (table.phase === "insurance" || table.phase === "playing")) {
         // kartlar masaya sırayla değdiği için sesleri de aynı ritimde çal
         for (let index = 0; index < added; index += 1) {
-          window.setTimeout(() => playSound("deal"), index * 190);
+          window.setTimeout(() => playSound("deal"), index * 320);
         }
       }
 

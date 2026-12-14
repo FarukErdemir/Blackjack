@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import type { ClientTable, PublicPlayer } from "shared";
+import { POWER_BLACKJACK_POINTS, POWER_CARDS, POWER_DECK_COPIES, POWER_DECK_COST, POWER_WIN_POINTS } from "shared";
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
 
 const CHIPS = [10, 25, 50, 100, 500];
+const CHIP_TONES: Record<number, string> = { 10: "red", 25: "green", 50: "blue", 100: "black", 500: "violet" };
 
 type Props = {
   table: ClientTable;
@@ -89,8 +91,10 @@ export function BetPanel({ table, own, socket, connected }: Props) {
         {chips.map((chip) => (
           <button
             type="button"
-            className="chip"
+            className={`chip chip-denom chip-${CHIP_TONES[chip] ?? "gold"}`}
             key={chip}
+            aria-label={`Bahsine ${formatChips(chip)} fiş ekle`}
+            title={`+${formatChips(chip)} fiş`}
             onClick={(event) => {
               addChip(chip);
               const tray = document.querySelector<HTMLElement>("[data-dealer-tray]");
@@ -98,7 +102,7 @@ export function BetPanel({ table, own, socket, connected }: Props) {
             }}
             disabled={!connected || own.bet >= maxAvailable}
           >
-            +{chip}
+            <span>+{chip}</span>
           </button>
         ))}
         <button
@@ -156,6 +160,82 @@ export function BetPanel({ table, own, socket, connected }: Props) {
           Dağıt
         </button>
       </div>
+
+      {table.settings.mode === "power" && table.settings.powerMode === "deck" && (
+        <section className="power-shop power-deck-shop" aria-label="Güç destesi">
+          <div className="power-shop-head">
+            <h3>✦ Güç destesi</h3>
+            <span className="power-points" title="Güç puanın">{own.powerPoints} puan</span>
+          </div>
+          <div className="power-deck-draw">
+            <div>
+              <strong>Desteden rastgele kart çek</strong>
+              <p>Hangi güç kartının geleceği belli olmaz; ücret her zaman sabit.</p>
+            </div>
+            <button
+              type="button"
+              className="button button-small power-buy"
+              onClick={() => socket.emit("buyPower", null)}
+              disabled={!connected || own.powerPoints < POWER_DECK_COST}
+            >
+              Kart çek · ✦ {POWER_DECK_COST}
+            </button>
+          </div>
+          <div className="power-list">
+            {POWER_CARDS.map((card) => {
+              const owned = own.powerCards.filter((id) => id === card.id).length;
+              return (
+                <article className="power-card" key={card.id}>
+                  <div className="power-card-title">
+                    <strong>{card.name}</strong>
+                    <span className="power-cost">{owned > 0 ? `${owned} adet` : "—"}</span>
+                  </div>
+                  <p>{card.description}</p>
+                </article>
+              );
+            })}
+          </div>
+          <p className="form-note power-hint">
+            Her çekim {POWER_DECK_COST} puan. Destede her karttan {POWER_DECK_COPIES} adet var; deste bitince yeniden karılır. Kazanılan her el {POWER_WIN_POINTS}, blackjack {POWER_BLACKJACK_POINTS} güç puanı verir. Kartlar sıran geldiğinde kullanılır.
+          </p>
+        </section>
+      )}
+      {table.settings.mode === "power" && table.settings.powerMode === "shop" && (
+        <section className="power-shop" aria-label="Güç kartı dükkânı">
+          <div className="power-shop-head">
+            <h3>✦ Güç dükkânı</h3>
+            <span className="power-points" title="Güç puanın">{own.powerPoints} puan</span>
+          </div>
+          <div className="power-list">
+            {POWER_CARDS.map((card) => {
+              const owned = own.powerCards.filter((id) => id === card.id).length;
+              return (
+                <article className="power-card" key={card.id}>
+                  <div className="power-card-title">
+                    <strong>{card.name}</strong>
+                    <span className="power-cost">✦ {card.cost}</span>
+                  </div>
+                  <p>{card.description}</p>
+                  <div className="power-card-foot">
+                    <button
+                      type="button"
+                      className="button button-small power-buy"
+                      onClick={() => socket.emit("buyPower", card.id)}
+                      disabled={!connected || own.powerPoints < card.cost}
+                    >
+                      Satın al
+                    </button>
+                    {owned > 0 && <span className="power-owned">{owned} adet</span>}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          <p className="form-note power-hint">
+            Kazanılan her el {POWER_WIN_POINTS}, blackjack {POWER_BLACKJACK_POINTS} güç puanı verir. Kartlar sıran geldiğinde kullanılır.
+          </p>
+        </section>
+      )}
     </section>
   );
 }

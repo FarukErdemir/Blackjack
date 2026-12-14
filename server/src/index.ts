@@ -9,8 +9,10 @@ import type { ClientToServerEvents, GameSettings, ServerToClientEvents, Table } 
 import { TICK_MS, toClient } from "shared";
 import {
   GameError,
+  buyPower,
   chat,
   deal,
+  declinePower,
   double,
   endGame,
   hit,
@@ -24,6 +26,7 @@ import {
   start,
   toLobby,
   updateSettings,
+  usePower,
 } from "./game";
 import { TableRegistry, isValidCode, normalizeCode } from "./tables";
 import type { TickResult } from "./tables";
@@ -81,7 +84,10 @@ function broadcastTables(): void {
 
 function broadcastState(code: string): void {
   const table = registry.get(code);
-  if (table) io.to(room(code)).emit("state", toClient(table));
+  if (!table) return;
+  for (const player of table.players) {
+    if (player.socketId) io.to(player.socketId).emit("state", toClient(table, player.id));
+  }
 }
 
 function enterTable(socket: GameSocket, code: string, playerId: string, token: string): void {
@@ -125,6 +131,14 @@ function parseSettings(patch: unknown): Partial<GameSettings> | null {
   if ("dealerHitsSoft17" in input) {
     if (typeof input.dealerHitsSoft17 !== "boolean") return null;
     result.dealerHitsSoft17 = input.dealerHitsSoft17;
+  }
+  if ("mode" in input) {
+    if (input.mode !== "classic" && input.mode !== "power") return null;
+    result.mode = input.mode;
+  }
+  if ("powerMode" in input) {
+    if (input.powerMode !== "shop" && input.powerMode !== "deck") return null;
+    result.powerMode = input.powerMode;
   }
   return result;
 }
@@ -213,7 +227,7 @@ io.on("connection", (socket) => {
       const result = registry.leave(code, playerId, Date.now());
       socket.leave(room(code));
       socket.data = {};
-      if (result.table) io.to(room(result.code)).emit("state", toClient(result.table));
+      if (result.table) broadcastState(result.code);
       broadcastTables();
     } catch (error) {
       fail(socket, errorMessage(error));
@@ -277,6 +291,35 @@ io.on("connection", (socket) => {
     withMembership(socket, (table, playerId) => double(table, playerId, Date.now()));
   });
 
+  socket.on("buyPower", (cardId) => {
+    if (cardId !== null && (typeof cardId !== "string" || cardId.length === 0 || cardId.length > 32)) {
+      return fail(socket, "Geçersiz güç kartı");
+    }
+    withMembership(socket, (table, playerId) => buyPower(table, playerId, cardId, Date.now()));
+  });
+
+  socket.on("usePower", (cardId, targetPlayerId, targetHandIndex, targetCardIndex) => {
+    if (typeof cardId !== "string" || cardId.length === 0 || cardId.length > 32) {
+      return fail(socket, "Geçersiz güç kartı");
+    }
+    if (targetPlayerId !== undefined && (typeof targetPlayerId !== "string" || targetPlayerId.length === 0 || targetPlayerId.length > 64)) {
+      return fail(socket, "Geçersiz hedef oyuncu");
+    }
+    if (targetHandIndex !== undefined && !isFiniteInt(targetHandIndex)) {
+      return fail(socket, "Geçersiz hedef el");
+    }
+    if (targetCardIndex !== undefined && !isFiniteInt(targetCardIndex)) {
+      return fail(socket, "Geçersiz hedef kart");
+    }
+    withMembership(socket, (table, playerId) =>
+      usePower(table, playerId, cardId, Date.now(), targetPlayerId, targetHandIndex, targetCardIndex),
+    );
+  });
+
+  socket.on("declinePower", () => {
+    withMembership(socket, (table, playerId) => declinePower(table, playerId, Date.now()));
+  });
+
   socket.on("nextRound", () => {
     withMembership(socket, (table, playerId) => nextRound(table, playerId, Date.now()));
   });
@@ -311,7 +354,7 @@ io.on("connection", (socket) => {
     try {
       const result = registry.detach(code, playerId, socket.id, Date.now());
       if (result?.changed) {
-        io.to(room(code)).emit("state", toClient(result.table));
+        broadcastState(code);
         broadcastTables();
       }
     } catch (error) {
@@ -329,7 +372,7 @@ setInterval(() => {
     return;
   }
   for (const table of result.changed) {
-    io.to(room(table.code)).emit("state", toClient(table));
+    broadcastState(table.code);
   }
   if (result.changed.length > 0 || result.removed.length > 0) broadcastTables();
 }, TICK_MS);

@@ -1,5 +1,5 @@
 import type { ClientTable, PublicPlayer } from "shared";
-import { handValue, isSoft } from "shared";
+import { findPowerCard, handValue, isSoft, POWER_BLACKJACK_POINTS, POWER_WIN_POINTS } from "shared";
 import type { GameSocket } from "../socket";
 import { formatChips, handNet, playerNet, resultClass, resultLabel, signedChips } from "../ui";
 import { CardView } from "./Card";
@@ -18,6 +18,9 @@ export function Results({ table, own, socket, connected }: Props) {
   const net = playerNet(own);
   const insurance = own.insurance ?? 0;
   const insuranceNet = own.insurancePayout - insurance;
+  const powerMode = table.settings.mode === "power";
+  const shuffleCard = findPowerCard("shuffle");
+  const canShuffle = powerMode && own.powerUsed === null && own.powerCards.includes("shuffle");
 
   return (
     <section className="action-panel results-panel" aria-label="El sonuçları">
@@ -46,7 +49,14 @@ export function Results({ table, own, socket, connected }: Props) {
             <span>
               {handValue(hand.cards)} puan · {formatChips(hand.stake)} fiş
             </span>
-            <strong>{resultLabel(hand)}</strong>
+            <strong>
+              {resultLabel(hand)}
+              {powerMode && hand.result === "win" && (
+                <span className="result-power">
+                  {" "}+{hand.status === "blackjack" ? POWER_BLACKJACK_POINTS : POWER_WIN_POINTS} ✦
+                </span>
+              )}
+            </strong>
             <span>{signedChips(handNet(hand))}</span>
           </div>
         ))}
@@ -64,13 +74,27 @@ export function Results({ table, own, socket, connected }: Props) {
         <span>Bu elin neti</span>
         <strong>{signedChips(net)}</strong>
         <span>{formatChips(own.chips)} fişin var</span>
+        {powerMode && <span className="power-total">✦ {own.powerPoints} güç puanı</span>}
       </div>
 
       <div className="bet-footer">
         <p className="form-note">Herhangi bir oyuncu yeni eli başlatabilir. Süre bitince otomatik başlar.</p>
-        <button type="button" className="button button-primary" onClick={() => socket.emit("nextRound")} disabled={!connected}>
-          Yeni el
-        </button>
+        <div className="action-buttons">
+          {canShuffle && (
+            <button
+              type="button"
+              className="button"
+              onClick={() => socket.emit("usePower", "shuffle")}
+              disabled={!connected}
+              title={shuffleCard?.description}
+            >
+              {shuffleCard?.name ?? "Kart Karıştırma"} kullan
+            </button>
+          )}
+          <button type="button" className="button button-primary" onClick={() => socket.emit("nextRound")} disabled={!connected}>
+            Yeni el
+          </button>
+        </div>
       </div>
     </section>
   );

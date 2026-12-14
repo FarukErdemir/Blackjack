@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { ClientTable, GameSettings } from "shared";
-import { MAX_BET_LIMIT, STARTING_CHIPS_MAX, STARTING_CHIPS_MIN } from "shared";
+import type { ClientTable, GameMode, GameSettings, PowerMode } from "shared";
+import { MAX_BET_LIMIT, POWER_DECK_COST, STARTING_CHIPS_MAX, STARTING_CHIPS_MIN } from "shared";
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
 import { Chat } from "./Chat";
@@ -18,6 +18,8 @@ type Draft = {
   minBet: string;
   maxBet: string;
   dealerHitsSoft17: boolean;
+  mode: GameMode;
+  powerMode: PowerMode;
 };
 
 function draftFrom(settings: GameSettings): Draft {
@@ -26,6 +28,8 @@ function draftFrom(settings: GameSettings): Draft {
     minBet: String(settings.minBet),
     maxBet: String(settings.maxBet),
     dealerHitsSoft17: settings.dealerHitsSoft17,
+    mode: settings.mode,
+    powerMode: settings.powerMode,
   };
 }
 
@@ -56,7 +60,7 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
       setError("Ayarlar tam sayı olmalı.");
       return;
     }
-    socket.emit("updateSettings", { startingChips, minBet, maxBet, dealerHitsSoft17: draft.dealerHitsSoft17 });
+    socket.emit("updateSettings", { startingChips, minBet, maxBet, dealerHitsSoft17: draft.dealerHitsSoft17, mode: draft.mode, powerMode: draft.powerMode });
     setDirty(false);
     setError("");
   };
@@ -192,6 +196,74 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
                 Krupiye yumuşak 17'de kart çeker <small>(H17)</small>
               </span>
             </label>
+            <fieldset className="mode-field">
+              <legend>Oyun modu</legend>
+              <div className="mode-options">
+                <label className="mode-option">
+                  <input
+                    type="radio"
+                    name="mode"
+                    value="classic"
+                    checked={draft.mode === "classic"}
+                    onChange={() => update("mode", "classic")}
+                    disabled={!connected}
+                  />
+                  <span>
+                    Klasik
+                    <small>Standart blackjack; güç puanı yok.</small>
+                  </span>
+                </label>
+                <label className="mode-option">
+                  <input
+                    type="radio"
+                    name="mode"
+                    value="power"
+                    checked={draft.mode === "power"}
+                    onChange={() => update("mode", "power")}
+                    disabled={!connected}
+                  />
+                  <span>
+                    Güç Kartları
+                    <small>Her kazanılan el güç puanı verir; puanla akışı değiştiren kartlar alınır.</small>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+            {draft.mode === "power" && (
+              <fieldset className="mode-field">
+                <legend>Güç kartı kaynağı</legend>
+                <div className="mode-options">
+                  <label className="mode-option">
+                    <input
+                      type="radio"
+                      name="powerMode"
+                      value="shop"
+                      checked={draft.powerMode === "shop"}
+                      onChange={() => update("powerMode", "shop")}
+                      disabled={!connected}
+                    />
+                    <span>
+                      Mağaza
+                      <small>Kazanılan puanlarla istediğin kartı satın al.</small>
+                    </span>
+                  </label>
+                  <label className="mode-option">
+                    <input
+                      type="radio"
+                      name="powerMode"
+                      value="deck"
+                      checked={draft.powerMode === "deck"}
+                      onChange={() => update("powerMode", "deck")}
+                      disabled={!connected}
+                    />
+                    <span>
+                      Deste
+                      <small>Sabit {POWER_DECK_COST} puana desteden rastgele kart çek.</small>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            )}
           </div>
           <button type="button" className="button button-wide" onClick={saveSettings} disabled={!dirty || !connected}>
             Ayarları kaydet
@@ -199,7 +271,7 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
           {error && <p className="form-error" role="alert">{error}</p>}
           <p className="form-note">Değişiklikler sunucuda sınırlandırılır. Başlangıç fişi 100-100.000, bahisler 1-100.000 arası.</p>
           <div className="lobby-current">
-            <span>Mevcut: {formatChips(table.settings.startingChips)} fiş · bahis {formatChips(table.settings.minBet)}-{formatChips(table.settings.maxBet)} · {table.settings.dealerHitsSoft17 ? "H17" : "S17"}</span>
+            <span>Mevcut: {formatChips(table.settings.startingChips)} fiş · bahis {formatChips(table.settings.minBet)}-{formatChips(table.settings.maxBet)} · {table.settings.dealerHitsSoft17 ? "H17" : "S17"} · {table.settings.mode === "power" ? `Güç Kartları · ${table.settings.powerMode === "deck" ? "Deste" : "Mağaza"}` : "Klasik"}</span>
             {own && <span>Senin fişin: {formatChips(own.chips)}</span>}
           </div>
         </section>
