@@ -193,7 +193,15 @@ export function Seat({ player, ownId, phase, round, seatIndex, seatCount, power 
           </div>
         ) : (
           <p className="seat-waiting">
-            {phase === "betting" ? (player.bet > 0 ? "Hazır" : "Bahsini koy") : phase === "insurance" ? "Sigorta bekleniyor" : "El bekleniyor"}
+            {phase === "betting"
+              ? player.ready
+                ? "Hazır"
+                : player.bet > 0
+                  ? "Bahsini onayla"
+                  : "Bahsini koy"
+              : phase === "insurance"
+                ? "Sigorta bekleniyor"
+                : "El bekleniyor"}
           </p>
         )}
       </div>

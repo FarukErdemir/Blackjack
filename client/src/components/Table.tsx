@@ -323,12 +323,12 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
 
   const maxAvailable = Math.min(table.settings.maxBet, own.chips);
   const trayValue = trayBet ?? own.bet;
-  const trayLive = table.phase === "betting" && connected && trayValue < maxAvailable;
+  const trayLive = table.phase === "betting" && connected && !own.ready && trayValue < maxAvailable;
 
   // Kasadaki çipten oyuncunun bahis noktasına kayan disk.
   const addFromTray = (value: number, origin: HTMLElement) => {
     const current = trayBetRef.current ?? own.bet;
-    if (table.phase !== "betting" || !connected || current >= maxAvailable) return;
+    if (table.phase !== "betting" || !connected || own.ready || current >= maxAvailable) return;
     const next = Math.min(maxAvailable, current + value);
     trayBetRef.current = next;
     trayAcks.current += 1;

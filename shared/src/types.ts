@@ -24,6 +24,7 @@ export type PublicPlayer = {
   color: string;
   chips: number;
   bet: number;
+  ready: boolean;
   hands: Hand[];
   activeHand: number | null;
   insurance: number | null;
@@ -100,6 +101,7 @@ export type ClientToServerEvents = {
   updateSettings: (patch: Partial<GameSettings>) => void;
   kick: (targetId: string) => void;
   setBet: (amount: number) => void;
+  setReady: (ready: boolean) => void;
   deal: () => void;
   insurance: (amount: number) => void;
   split: () => void;

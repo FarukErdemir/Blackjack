@@ -21,6 +21,7 @@ import {
   rebuy,
   restart,
   setBet,
+  setReady,
   split,
   stand,
   start,
@@ -264,6 +265,11 @@ io.on("connection", (socket) => {
   socket.on("setBet", (amount) => {
     if (!isFiniteInt(amount)) return fail(socket, "Geçersiz bahis");
     withMembership(socket, (table, playerId) => setBet(table, playerId, amount));
+  });
+
+  socket.on("setReady", (ready) => {
+    if (typeof ready !== "boolean") return fail(socket, "Geçersiz hazır durumu");
+    withMembership(socket, (table, playerId) => setReady(table, playerId, ready, Date.now()));
   });
 
   socket.on("deal", () => {

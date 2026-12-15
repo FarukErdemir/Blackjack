@@ -17,10 +17,7 @@ type Props = {
 export function BetPanel({ table, own, socket, connected }: Props) {
   const [value, setValue] = useState(String(own.bet));
   const maxAvailable = Math.min(table.settings.maxBet, own.chips);
-  const allBetsReady = table.players.every(
-    (player) => player.bet >= table.settings.minBet && player.bet <= player.chips,
-  );
-  const canDeal = connected && allBetsReady && table.players.length >= 2;
+  const canReady = connected && !own.ready && own.bet >= table.settings.minBet && own.bet <= own.chips && own.bet <= table.settings.maxBet;
   const chips = CHIPS.filter((chip) => chip <= table.settings.maxBet);
 
   useEffect(() => {
@@ -100,7 +97,7 @@ export function BetPanel({ table, own, socket, connected }: Props) {
               const tray = document.querySelector<HTMLElement>("[data-dealer-tray]");
               flyChip(tray && tray.offsetParent ? tray : event.currentTarget);
             }}
-            disabled={!connected || own.bet >= maxAvailable}
+            disabled={!connected || own.ready || own.bet >= maxAvailable}
           >
             <span>+{chip}</span>
           </button>
@@ -109,11 +106,11 @@ export function BetPanel({ table, own, socket, connected }: Props) {
           type="button"
           className="chip chip-max"
           onClick={() => sendBet(maxAvailable)}
-          disabled={!connected || maxAvailable < table.settings.minBet}
+          disabled={!connected || own.ready || maxAvailable < table.settings.minBet}
         >
           Maks
         </button>
-        <button type="button" className="chip chip-clear" onClick={() => sendBet(0)} disabled={!connected || own.bet === 0}>
+        <button type="button" className="chip chip-clear" onClick={() => sendBet(0)} disabled={!connected || own.ready || own.bet === 0}>
           Temizle
         </button>
       </div>
@@ -132,10 +129,10 @@ export function BetPanel({ table, own, socket, connected }: Props) {
             onKeyDown={(event) => {
               if (event.key === "Enter") commit();
             }}
-            disabled={!connected}
+            disabled={!connected || own.ready}
           />
         </label>
-        <button type="button" className="button button-small" onClick={commit} disabled={!connected}>
+        <button type="button" className="button button-small" onClick={commit} disabled={!connected || own.ready}>
           Uygula
         </button>
         {own.chips < table.settings.minBet && (
@@ -148,17 +145,23 @@ export function BetPanel({ table, own, socket, connected }: Props) {
       <div className="bet-footer">
         <div className="bet-footer-copy">
           <p className="form-note">
-            {allBetsReady
-              ? "Tüm bahisler hazır. Herhangi bir oyuncu dağıtabilir."
-              : "Tüm oyuncular bahis koyunca dağıtılır."}
+            {own.ready
+              ? "Hazırsın. Diğer oyuncuların hazır olması bekleniyor."
+              : "Bahsini koy ve Hazır'a bas. Herkes hazır olunca el otomatik dağıtılır."}
           </p>
           <p className="form-note bet-limits">
             Bahis {formatChips(table.settings.minBet)}–{formatChips(table.settings.maxBet)} fiş arasında olmalı.
           </p>
         </div>
-        <button type="button" className="button button-primary button-deal" onClick={() => socket.emit("deal")} disabled={!canDeal}>
-          Dağıt
-        </button>
+        {own.ready ? (
+          <button type="button" className="button button-deal" onClick={() => socket.emit("setReady", false)} disabled={!connected}>
+            Hazırı geri al
+          </button>
+        ) : (
+          <button type="button" className="button button-primary button-deal" onClick={() => socket.emit("setReady", true)} disabled={!canReady}>
+            Hazır
+          </button>
+        )}
       </div>
 
       {table.settings.mode === "power" && table.settings.powerMode === "deck" && (

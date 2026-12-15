@@ -23,6 +23,7 @@ function publicPlayer(player: PublicPlayer): PublicPlayer {
     color: player.color,
     chips: player.chips,
     bet: player.bet,
+    ready: player.ready,
     hands: player.hands.map(cloneHand),
     activeHand: player.activeHand,
     insurance: player.insurance,

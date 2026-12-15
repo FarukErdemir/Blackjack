@@ -126,6 +126,7 @@ function beginSession(table: Table, now: number, randomInt: RandomInt): void {
   for (const player of table.players) {
     player.chips = table.settings.startingChips;
     player.bet = 0;
+    player.ready = false;
     player.hands = [];
     player.activeHand = null;
     player.insurance = null;
@@ -182,6 +183,7 @@ export function addPlayer(table: Table, input: NewPlayer): Player {
     color,
     chips: table.settings.startingChips,
     bet: 0,
+    ready: false,
     hands: [],
     activeHand: null,
     insurance: null,
@@ -259,6 +261,28 @@ export function setBet(table: Table, playerId: string, amount: number): void {
   if (amount > player.chips) throw new GameError("Yetersiz fiş");
   if (amount > table.settings.maxBet) throw new GameError("Bahis üst sınırı aşıldı");
   player.bet = amount;
+  player.ready = false;
+}
+
+export function setReady(
+  table: Table,
+  playerId: string,
+  ready: boolean,
+  now: number,
+  randomInt: RandomInt = defaultRandomInt,
+): void {
+  if (table.phase !== "betting") throw new GameError("Bahis fazında değil");
+  const player = requirePlayer(table, playerId);
+  if (typeof ready !== "boolean") throw new GameError("Geçersiz hazır durumu");
+  if (ready) {
+    if (player.bet < table.settings.minBet) throw new GameError("Önce minimum bahsi koyun");
+    if (player.bet > player.chips) throw new GameError("Yetersiz fiş");
+    if (player.bet > table.settings.maxBet) throw new GameError("Bahis üst sınırı aşıldı");
+  }
+  player.ready = ready;
+  if (ready && table.players.length >= 2 && table.players.every((candidate) => candidate.ready)) {
+    dealInternal(table, now, randomInt);
+  }
 }
 
 function dealInternal(table: Table, now: number, randomInt: RandomInt): void {
@@ -279,6 +303,7 @@ function dealInternal(table: Table, now: number, randomInt: RandomInt): void {
     const stake = player.bet;
     player.chips -= stake;
     player.bet = 0;
+    player.ready = false;
     player.hands = [{ cards: [], stake, status: "active", doubled: false, fromSplit: false }];
     player.activeHand = null;
     player.insurance = null;
@@ -655,6 +680,7 @@ function nextRoundInternal(table: Table, now: number): void {
     player.hands = [];
     player.activeHand = null;
     player.bet = 0;
+    player.ready = false;
     player.insurance = null;
     player.insurancePayout = 0;
     player.powerUsed = null;
@@ -879,6 +905,7 @@ export function toLobby(table: Table, actorId: string, _now: number): void {
   for (const player of table.players) {
     player.chips = table.settings.startingChips;
     player.bet = 0;
+    player.ready = false;
     player.hands = [];
     player.activeHand = null;
     player.insurance = null;
