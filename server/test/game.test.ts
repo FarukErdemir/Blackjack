@@ -41,6 +41,7 @@ import {
   removePlayer,
   restart,
   setBet,
+  setReady,
   split,
   stand,
   start,
@@ -93,7 +94,11 @@ function startAndDeal(table: Table, drawOrder: Card[], bets?: number[]): void {
   const amounts = bets ?? table.players.map(() => table.settings.minBet);
   table.players.forEach((player, index) => setBet(table, player.id, amounts[index]));
   stack(table, drawOrder);
-  deal(table, table.players[0].id, NOW, seeded(2));
+  readyAndDeal(table, seeded(2));
+}
+
+function readyAndDeal(table: Table, randomInt: RandomInt = seeded(2)): void {
+  for (const player of table.players) setReady(table, player.id, true, NOW, randomInt);
 }
 
 function total(table: Table, playerIndex: number, handIndex = 0): number {
@@ -120,7 +125,7 @@ test("ayakkabı 6 destedir ve 78 altına düşünce yeniden karılır", () => {
   setBet(boundary, "p1", 10);
   setBet(boundary, "p2", 10);
   stack(boundary, [c("10"), c("9"), c("6"), c("8"), c("6"), c("10")], 78);
-  deal(boundary, "p1", NOW, seeded(5));
+  readyAndDeal(boundary, seeded(5));
   assert.deepEqual(boundary.players[0].hands[0].cards, [c("10"), c("6")]);
   assert.deepEqual(boundary.players[1].hands[0].cards, [c("9"), c("8")]);
   assert.deepEqual(boundary.dealer.cards, [c("6"), c("10")]);
@@ -133,7 +138,7 @@ test("ayakkabı 6 destedir ve 78 altına düşünce yeniden karılır", () => {
   setBet(reshuffle, "p1", 10);
   setBet(reshuffle, "p2", 10);
   reshuffle.shoe = createShoe().slice(0, 77);
-  deal(reshuffle, "p1", NOW, seeded(7));
+  readyAndDeal(reshuffle, seeded(7));
   assert.equal(reshuffle.shoe.length, SHOE_SIZE - 6);
   const dealt: Card[] = [
     ...reshuffle.players.flatMap((player) => player.hands.flatMap((hand) => hand.cards)),
@@ -308,11 +313,14 @@ test("bahis sınırları ve dağıtımda fişten düşme", () => {
 
   setBet(table, "p1", 0);
   setBet(table, "p2", 10);
+  assert.throws(() => setReady(table, "p1", true, NOW), GameError);
   assert.throws(() => deal(table, "p1", NOW), GameError);
 
   setBet(table, "p1", 10);
+  setReady(table, "p1", true, NOW);
+  assert.throws(() => deal(table, "p2", NOW), /Tüm oyuncular hazır olmalı/);
   stack(table, [c("10"), c("9"), c("6"), c("8"), c("6"), c("10")]);
-  deal(table, "p2", NOW);
+  setReady(table, "p2", true, NOW);
   assert.equal(table.players[0].chips, 990);
   assert.equal(table.players[1].chips, 990);
   assert.equal(table.players[0].bet, 0);
@@ -910,7 +918,7 @@ test("restart fişleri sıfırlar, ayarları ve oyuncuları korur", () => {
   setBet(table, "p1", 20);
   setBet(table, "p2", 20);
   stack(table, [c("10"), c("9"), c("10"), c("9"), c("10"), c("7")]);
-  deal(table, "p1", NOW);
+  readyAndDeal(table);
   assert.equal(table.players[0].chips, 480);
   table.winner = "p1";
   const tokens = [table.players[0].tokenHash, table.players[1].tokenHash];
@@ -949,7 +957,7 @@ test("toLobby oyuncuları ve ayarları korur, fişleri sıfırlar", () => {
   setBet(table, "p1", 20);
   setBet(table, "p2", 20);
   stack(table, [c("10"), c("9"), c("10"), c("9"), c("10"), c("7")]);
-  deal(table, "p1", NOW);
+  readyAndDeal(table);
   const token = table.players[0].tokenHash;
   const socket = table.players[0].socketId;
 
@@ -1163,7 +1171,7 @@ test("güç kartı dükkânı puan düşer, doğru fazı ve modu ister", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("8"), c("7"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(33));
+  readyAndDeal(table, seeded(33));
   assert.throws(() => buyPower(table, "p1", "equalizer", NOW), /bahis turunda/);
   assert.throws(() => usePower(table, "p1", "bilinmeyen", NOW), /Bilinmeyen güç kartı/);
   assert.throws(() => usePower(table, "p1", "freeze", NOW), /envanterinde yok/);
@@ -1185,7 +1193,7 @@ test("Eşitleme batmayı engeller ve eli kazandırır", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("8"), c("7"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(35));
+  readyAndDeal(table, seeded(35));
   usePower(table, "p1", "equalizer", NOW);
   stand(table, "p1", NOW);
   stand(table, "p2", NOW);
@@ -1204,7 +1212,7 @@ test("Eşitleme batmayı engeller ve eli kazandırır", () => {
   setBet(bust, "p1", 10);
   setBet(bust, "p2", 10);
   stack(bust, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10"), c("10")]);
-  deal(bust, "p1", NOW, seeded(37));
+  readyAndDeal(bust, seeded(37));
   usePower(bust, "p1", "equalizer", NOW);
   hit(bust, "p1", NOW);
   stand(bust, "p2", NOW);
@@ -1223,7 +1231,7 @@ test("Eşitleme patlama anında sorulur, kabul edince batmaz", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(60));
+  readyAndDeal(table, seeded(60));
   hit(table, "p1", NOW);
   assert.equal(table.players[0].powerPrompt, "equalizer");
   assert.equal(table.players[0].hands[0].status, "active");
@@ -1251,7 +1259,7 @@ test("Eşitleme reddedilince el batar", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(62));
+  readyAndDeal(table, seeded(62));
   hit(table, "p1", NOW);
   assert.equal(table.players[0].powerPrompt, "equalizer");
   declinePower(table, "p1", NOW);
@@ -1276,7 +1284,7 @@ test("Krupiye Kilidi krupiyenin kart çekmesini durdurur", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("8"), c("8"), c("10"), c("6")]);
-  deal(table, "p1", NOW, seeded(39));
+  readyAndDeal(table, seeded(39));
   usePower(table, "p1", "freeze", NOW);
   stand(table, "p1", NOW);
   stand(table, "p2", NOW);
@@ -1308,7 +1316,7 @@ test("Kart Hırsızı rakibin elinden seçilen kartı çalar", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("5"), c("6"), c("8"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(46));
+  readyAndDeal(table, seeded(46));
   assert.throws(() => usePower(table, "p1", "steal", NOW), /Hedef oyuncu seçilmedi/);
   assert.throws(() => usePower(table, "p1", "steal", NOW, "p2"), /Hedef el seçilmedi/);
   assert.throws(() => usePower(table, "p1", "steal", NOW, "p2", 0), /Çalınacak kart seçilmedi/);
@@ -1336,7 +1344,7 @@ test("Kart Aktarımı patlamada sorar, kabul edince son kartı sonraki rakibe ak
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(48));
+  readyAndDeal(table, seeded(48));
   assert.throws(() => usePower(table, "p1", "transfer", NOW), /patlama anında/);
   hit(table, "p1", NOW);
   assert.equal(table.players[0].powerPrompt, "transfer");
@@ -1365,7 +1373,7 @@ test("Kart Aktarımı reddedilince kart tükenmez, süre dolunca otomatik batar"
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(50));
+  readyAndDeal(table, seeded(50));
   hit(table, "p1", NOW);
   assert.equal(table.players[0].powerPrompt, "transfer");
   declinePower(table, "p1", NOW);
@@ -1384,7 +1392,7 @@ test("Kart Aktarımı reddedilince kart tükenmez, süre dolunca otomatik batar"
   setBet(timeoutTable, "p1", 10);
   setBet(timeoutTable, "p2", 10);
   stack(timeoutTable, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
-  deal(timeoutTable, "p1", NOW, seeded(52));
+  readyAndDeal(timeoutTable, seeded(52));
   hit(timeoutTable, "p1", NOW);
   assert.equal(timeoutTable.players[0].powerPrompt, "transfer");
   tick(timeoutTable, timeoutTable.deadline!);
@@ -1402,7 +1410,7 @@ test("Kart Aktarımı ikiye katlama patlamasında da sorar ve el durur", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("2"), c("6"), c("3"), c("10"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(54));
+  readyAndDeal(table, seeded(54));
   double(table, "p1", NOW);
   assert.equal(table.players[0].powerPrompt, "transfer");
   assert.equal(table.players[0].hands[0].doubled, true);
@@ -1424,7 +1432,7 @@ test("Krupiye Gözcüsü kapalı kartı yalnızca kullanana gösterir", () => {
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(56));
+  readyAndDeal(table, seeded(56));
   assert.equal(toClient(table, "p1").dealer.cards.length, 1);
   assert.equal(toClient(table, "p2").dealer.cards.length, 1);
   usePower(table, "p1", "peek", NOW);
@@ -1483,7 +1491,7 @@ test("güç destesi sabit ücretle rastgele kart çeker ve boşalınca yenilenir
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("6"), c("8"), c("10"), c("10")]);
-  deal(table, "p1", NOW, seeded(42));
+  readyAndDeal(table, seeded(42));
   table.players[0].powerPoints = 10;
   assert.throws(() => buyPower(table, "p1", null, NOW), /bahis turunda/);
 });
@@ -1502,7 +1510,7 @@ test("desteden çekilen kart yalnızca sırası gelen oyuncuda kullanılır", ()
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("9"), c("8"), c("8"), c("10"), c("6")]);
-  deal(table, "p1", NOW, seeded(44));
+  readyAndDeal(table, seeded(44));
   assert.throws(() => usePower(table, "p2", "freeze", NOW), /Aktif elin yok/);
   assert.equal(table.players[1].activeHand, null);
 
@@ -1524,7 +1532,7 @@ test("Deste Gözcüsü sıradaki 5 kartı yalnızca kullanana gösterir ve günc
     c("10"), c("9"), c("6"), c("8"), c("10"), c("10"),
     c("2", "h"), c("K", "d"), c("7", "c"), c("4", "s"), c("3", "h"), c("9", "c"), c("8", "d"),
   ]);
-  deal(table, "p1", NOW, seeded(58));
+  readyAndDeal(table, seeded(58));
   assert.equal(toClient(table, "p1").deckPreview, undefined);
   usePower(table, "p1", "deckpeek", NOW);
   assert.equal(table.players[0].seesDeck, true);
@@ -1559,7 +1567,7 @@ test("Kart Karıştırma el sonuçlarını yeniden hesaplar ve eski kazancı ger
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("8"), c("9"), c("7"), c("10"), c("7")]);
-  deal(table, "p1", NOW, seeded(71));
+  readyAndDeal(table, seeded(71));
   assert.throws(() => usePower(table, "p1", "shuffle", NOW), /el sonuçlandıktan sonra/);
   stand(table, "p1", NOW);
   stand(table, "p2", NOW);
@@ -1602,7 +1610,7 @@ test("Kart Karıştırma 2 ve 4 kartlı elleri sayılarını koruyarak karışt�
   setBet(table, "p1", 10);
   setBet(table, "p2", 10);
   stack(table, [c("10"), c("2"), c("8"), c("3"), c("10"), c("7"), c("4"), c("5")]);
-  deal(table, "p1", NOW, seeded(73));
+  readyAndDeal(table, seeded(73));
   stand(table, "p1", NOW);
   hit(table, "p2", NOW);
   hit(table, "p2", NOW);
@@ -1640,7 +1648,7 @@ test("Bahis Hırsızı kazanınca her rakipten kendi bahsi kadar çalar", () => 
   setBet(table, "p2", 10);
   setBet(table, "p3", 10);
   stack(table, [c("10"), c("8"), c("8"), c("9"), c("7"), c("7"), c("10"), c("7")]);
-  deal(table, "p1", NOW, seeded(75));
+  readyAndDeal(table, seeded(75));
   usePower(table, "p1", "betsteal", NOW);
   assert.equal(table.players[0].powerUsed, "betsteal");
   assert.deepEqual(table.players[0].powerCards, []);
@@ -1673,7 +1681,7 @@ test("Bahis Hırsızı kaybedince her rakibe kendi bahsi kadar öder", () => {
   setBet(table, "p2", 10);
   setBet(table, "p3", 10);
   stack(table, [c("10"), c("9"), c("9"), c("8"), c("8"), c("8"), c("10"), c("9")]);
-  deal(table, "p1", NOW, seeded(77));
+  readyAndDeal(table, seeded(77));
   usePower(table, "p1", "betsteal", NOW);
   stand(table, "p1", NOW);
   stand(table, "p2", NOW);
@@ -1716,4 +1724,165 @@ test("log ve istemci görünümü shoe, token, socket ve kapalı kartı sızdır
   assert.equal(table.phase, "settled");
   assert.equal(toClient(table).dealer.cards.length, 3);
   assert.equal(JSON.stringify(table.log).includes("hash-p1"), false);
+});
+
+
+test("setReady tüm oyuncular hazır olunca tek sefer dağıtır, bahis değişince hazırı sıfırlar", () => {
+  const table = makeTable();
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(80));
+  assert.throws(() => setReady(table, "p1", true, NOW), /minimum bahsi/);
+
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 20);
+  stack(table, [c("10"), c("9"), c("6"), c("8"), c("6"), c("10")]);
+  setReady(table, "p1", true, NOW);
+  assert.equal(table.phase, "betting");
+  assert.equal(table.players[0].ready, true);
+
+  // Bahis değiştirilince hazır sıfırlanır ve dağıtım olmaz.
+  setBet(table, "p1", 15);
+  assert.equal(table.players[0].ready, false);
+  setReady(table, "p1", true, NOW);
+  assert.equal(table.phase, "betting");
+
+  // Geri alma çalışır.
+  setReady(table, "p1", false, NOW);
+  assert.equal(table.players[0].ready, false);
+  setReady(table, "p1", true, NOW);
+  assert.equal(table.phase, "betting");
+
+  // İkinci oyuncu da hazır olunca tek seferde dağıtılır.
+  setReady(table, "p2", true, NOW);
+  assert.equal(table.phase, "playing");
+  assert.equal(table.round, 1);
+  assert.equal(table.players[0].ready, false);
+  assert.equal(table.players[1].ready, false);
+  assert.throws(() => deal(table, "p1", NOW), /Bahis fazında değil/);
+});
+
+test("deal yalnızca tüm oyuncular hazırken çalışır", () => {
+  const table = makeTable();
+  seatTwo(table);
+  start(table, "p1", NOW, seeded(81));
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  assert.throws(() => deal(table, "p1", NOW), /Tüm oyuncular hazır olmalı/);
+  setReady(table, "p1", true, NOW);
+  assert.throws(() => deal(table, "p1", NOW), /Tüm oyuncular hazır olmalı/);
+  stack(table, [c("10"), c("9"), c("6"), c("8"), c("6"), c("10")]);
+  setReady(table, "p2", true, NOW);
+  assert.equal(table.phase, "playing");
+});
+
+test("restart lobide bağlantısız oyuncu varken reddedilir, bağlıyken başlatır", () => {
+  const lobby = makeTable();
+  seatTwo(lobby);
+  lobby.players[1].connected = false;
+  assert.throws(() => restart(lobby, "p1", NOW, seeded(82)), /Tüm oyuncular bağlı olmalı/);
+  assert.equal(lobby.phase, "lobby");
+
+  const alone = makeTable();
+  seat(alone, "p1");
+  assert.throws(() => restart(alone, "p1", NOW, seeded(83)), /En az 2 oyuncu gerekli/);
+
+  // Oyun içinde çevrimdışı oyuncu olsa da restart mevcut davranışını korur.
+  const game = makeTable();
+  seatTwo(game);
+  start(game, "p1", NOW, seeded(84));
+  game.players[1].connected = false;
+  restart(game, "p1", NOW + 1_000, seeded(85));
+  assert.equal(game.phase, "betting");
+});
+
+test("Kart Karıştırma + Bahis Hırsızı: kazanç kayba dönüşünce fiş transferleri geri alınır", () => {
+  const table = makeTable({ mode: "power" });
+  seat(table, "p1");
+  seat(table, "p2");
+  seat(table, "p3");
+  start(table, "p1", NOW, seeded(86));
+  table.players[0].powerPoints = 4;
+  table.players[1].powerPoints = 4;
+  buyPower(table, "p1", "betsteal", NOW);
+  buyPower(table, "p2", "shuffle", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  setBet(table, "p3", 10);
+  // p1=[10,10]=20, p2=[9,8]=17, p3=[9,7]=16, krupiye=[10,8]=18 -> p1 kazanır.
+  stack(table, [c("10"), c("9"), c("9"), c("10"), c("8"), c("7"), c("10"), c("8")]);
+  readyAndDeal(table, seeded(87));
+  usePower(table, "p1", "betsteal", NOW);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  stand(table, "p3", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[0].chips, 1030);
+  assert.equal(table.players[1].chips, 980);
+  assert.equal(table.players[2].chips, 980);
+  assert.equal(table.players[0].powerNet, 20);
+
+  // Orijinal [10,10, 9,8, 9,7]; swap [4,1,2,0,0] -> [7,8, 10,9, 10,9]
+  // p1=15 (lose), p2=19 (win), p3=19 (win)
+  const swaps = [4, 1, 2, 0, 0];
+  const rigged: RandomInt = (max) => {
+    const next = swaps.shift() ?? 0;
+    assert.ok(next < max);
+    return next;
+  };
+  usePower(table, "p2", "shuffle", NOW, undefined, undefined, undefined, rigged);
+  assert.equal(table.players[0].hands[0].result, "lose");
+  assert.equal(table.players[1].hands[0].result, "win");
+  assert.equal(table.players[2].hands[0].result, "win");
+  assert.equal(table.players[0].chips, 970);
+  assert.equal(table.players[1].chips, 1020);
+  assert.equal(table.players[2].chips, 1020);
+  assert.equal(table.players[0].powerNet, -20);
+  assert.equal(table.players[1].powerNet, 10);
+  assert.equal(table.players[2].powerNet, 10);
+  assert.equal(table.players[0].powerPoints, 0);
+  assert.equal(table.players[1].powerPoints, POWER_WIN_POINTS);
+  assert.equal(table.players[2].powerPoints, POWER_WIN_POINTS);
+});
+
+test("Kart Karıştırma + Bahis Hırsızı: kayıptan kazanca dönünce transferler rakiplerden çalınır", () => {
+  const table = makeTable({ mode: "power" });
+  seat(table, "p1");
+  seat(table, "p2");
+  start(table, "p1", NOW, seeded(88));
+  table.players[0].powerPoints = 4;
+  table.players[1].powerPoints = 4;
+  buyPower(table, "p1", "betsteal", NOW);
+  buyPower(table, "p2", "shuffle", NOW);
+  setBet(table, "p1", 10);
+  setBet(table, "p2", 10);
+  // p1=[10,2]=12, p2=[10,7]=17, krupiye=[10,8]=18 -> ikisi de kaybeder.
+  stack(table, [c("10"), c("10"), c("2"), c("7"), c("10"), c("8")]);
+  readyAndDeal(table, seeded(89));
+  usePower(table, "p1", "betsteal", NOW);
+  stand(table, "p1", NOW);
+  stand(table, "p2", NOW);
+  assert.equal(table.phase, "settled");
+  assert.equal(table.players[0].hands[0].result, "lose");
+  assert.equal(table.players[0].chips, 980);
+  assert.equal(table.players[1].chips, 1000);
+  assert.equal(table.players[0].powerNet, -10);
+  assert.equal(table.players[1].powerNet, 10);
+
+  // Orijinal [10,2, 10,7]; swap [3,1,0] -> [10,10, 2,7]: p1=20 (win), p2=9 (lose)
+  const swaps = [3, 1, 0];
+  const rigged: RandomInt = (max) => {
+    const next = swaps.shift() ?? 0;
+    assert.ok(next < max);
+    return next;
+  };
+  usePower(table, "p2", "shuffle", NOW, undefined, undefined, undefined, rigged);
+  assert.equal(table.players[0].hands[0].result, "win");
+  assert.equal(table.players[1].hands[0].result, "lose");
+  assert.equal(table.players[0].chips, 1020);
+  assert.equal(table.players[1].chips, 980);
+  assert.equal(table.players[0].powerNet, 10);
+  assert.equal(table.players[1].powerNet, -10);
+  assert.equal(table.players[0].powerPoints, POWER_WIN_POINTS);
+  assert.equal(table.players[1].powerPoints, 0);
 });

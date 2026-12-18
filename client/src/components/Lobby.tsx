@@ -4,6 +4,7 @@ import { MAX_BET_LIMIT, POWER_DECK_COST, STARTING_CHIPS_MAX, STARTING_CHIPS_MIN 
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
 import { Chat } from "./Chat";
+import { TopBar } from "./TopBar";
 
 type Props = {
   table: ClientTable;
@@ -81,7 +82,14 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
   };
 
   return (
-    <main className="lobby">
+    <div className="lobby-shell">
+      <TopBar
+        balance={own?.chips}
+        playerName={own?.name}
+        connected={connected}
+        meta={`Lobi · ${table.code}`}
+      />
+      <main className="lobby arden-lobby">
       <header className="lobby-head">
         <div>
           <p className="eyebrow">Masa lobisi</p>
@@ -106,14 +114,16 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
           </div>
           <div className="lobby-players">
             {table.players.map((player) => (
-              <div className="lobby-player" key={player.id} style={{ borderColor: player.color }}>
-                <span className="color-dot" style={{ background: player.color }} aria-hidden="true" />
+              <div className="lobby-player" key={player.id}>
+                <span className="avatar avatar--sm arden-lobby-avatar" aria-hidden="true">
+                  {(player.name.trim().charAt(0) || "?").toLocaleUpperCase("tr-TR")}
+                </span>
                 <div className="lobby-player-name">
                   <strong>{player.name}</strong>
                   {player.id === ownId && <span className="you-badge">sen</span>}
                   {!player.connected && <span className="offline-badge">bağlantı yok</span>}
                 </div>
-                <span className="lobby-player-chips">{formatChips(player.chips)} fiş</span>
+                <span className="lobby-player-chips">{formatChips(player.chips)} jeton</span>
                 {player.id !== ownId && (
                   <button
                     type="button"
@@ -129,7 +139,7 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
             ))}
             {Array.from({ length: Math.max(0, 4 - table.players.length) }).map((_, index) => (
               <div className="lobby-player lobby-player-empty" key={`empty-${index}`}>
-                <span className="color-dot" aria-hidden="true" />
+                <span className="avatar avatar--sm arden-lobby-avatar arden-lobby-avatar--empty" aria-hidden="true">·</span>
                 <span>Boş koltuk</span>
               </div>
             ))}
@@ -153,7 +163,7 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
           </div>
           <div className="settings-grid">
             <label className="field">
-              <span>Başlangıç fişi</span>
+              <span>Başlangıç jetonu</span>
               <input
                 type="number"
                 min={STARTING_CHIPS_MIN}
@@ -269,10 +279,10 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
             Ayarları kaydet
           </button>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <p className="form-note">Değişiklikler sunucuda sınırlandırılır. Başlangıç fişi 100-100.000, bahisler 1-100.000 arası.</p>
+          <p className="form-note">Değişiklikler sunucuda sınırlandırılır. Başlangıç jetonu 100-100.000, bahisler 1-100.000 arası.</p>
           <div className="lobby-current">
-            <span>Mevcut: {formatChips(table.settings.startingChips)} fiş · bahis {formatChips(table.settings.minBet)}-{formatChips(table.settings.maxBet)} · {table.settings.dealerHitsSoft17 ? "H17" : "S17"} · {table.settings.mode === "power" ? `Güç Kartları · ${table.settings.powerMode === "deck" ? "Deste" : "Mağaza"}` : "Klasik"}</span>
-            {own && <span>Senin fişin: {formatChips(own.chips)}</span>}
+            <span>Mevcut: {formatChips(table.settings.startingChips)} jeton · bahis {formatChips(table.settings.minBet)}-{formatChips(table.settings.maxBet)} · {table.settings.dealerHitsSoft17 ? "H17" : "S17"} · {table.settings.mode === "power" ? `Güç Kartları · ${table.settings.powerMode === "deck" ? "Deste" : "Mağaza"}` : "Klasik"}</span>
+            {own && <span>Senin jetonun: {formatChips(own.chips)}</span>}
           </div>
         </section>
 
@@ -280,6 +290,7 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
           <Chat table={table} ownId={ownId} socket={socket} connected={connected} />
         </aside>
       </div>
-    </main>
+      </main>
+    </div>
   );
 }

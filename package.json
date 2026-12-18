@@ -8,5 +8,8 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
     "build": "npm run build -w client",
     "start": "npm run start -w server"
+  },
+  "overrides": {
+    "engine.io-client": "6.6.9"
   }
 }

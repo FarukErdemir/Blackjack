@@ -7,7 +7,7 @@ const run = (entry, args, cwd) =>
 
 const procs = [
   run('../node_modules/tsx/dist/cli.mjs', ['watch', 'src/index.ts'], '../server'),
-  run('../node_modules/vite/bin/vite.js', [], '../client'),
+  run('../client/node_modules/vite/bin/vite.js', [], '../client'),
 ];
 
 const stop = () => {

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#061713"/>
+  <circle cx="32" cy="32" r="25" fill="none" stroke="#D8B77B" stroke-opacity=".72"/>
+  <circle cx="32" cy="32" r="21" fill="none" stroke="#D8B77B" stroke-opacity=".2"/>
+  <text x="32" y="43" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="35" font-weight="700" fill="#F4EDDF">A</text>
+  <path d="M32 48.5 34.4 51 32 53.5 29.6 51Z" fill="#E5684C"/>
+</svg>

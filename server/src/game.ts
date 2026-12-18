@@ -230,11 +230,15 @@ export function removePlayer(table: Table, playerId: string, now: number): void 
   dropPlayer(table, playerId, now, "masadan ayrıldı");
 }
 
+function requireStartablePlayers(table: Table): void {
+  if (table.players.length < 2) throw new GameError("En az 2 oyuncu gerekli");
+  if (table.players.some((player) => !player.connected)) throw new GameError("Tüm oyuncular bağlı olmalı");
+}
+
 export function start(table: Table, actorId: string, now: number, randomInt: RandomInt = defaultRandomInt): void {
   requirePlayer(table, actorId);
   if (table.phase !== "lobby") throw new GameError("Oyun zaten başladı");
-  if (table.players.length < 2) throw new GameError("En az 2 oyuncu gerekli");
-  if (table.players.some((player) => !player.connected)) throw new GameError("Tüm oyuncular bağlı olmalı");
+  requireStartablePlayers(table);
   beginSession(table, now, randomInt);
   pushLog(table, "Oyun başladı");
 }
@@ -344,6 +348,8 @@ function dealInternal(table: Table, now: number, randomInt: RandomInt): void {
 export function deal(table: Table, actorId: string, now: number, randomInt: RandomInt = defaultRandomInt): void {
   requirePlayer(table, actorId);
   if (table.phase !== "betting") throw new GameError("Bahis fazında değil");
+  if (table.players.length < 2) throw new GameError("En az 2 oyuncu gerekli");
+  if (!table.players.every((player) => player.ready)) throw new GameError("Tüm oyuncular hazır olmalı");
   dealInternal(table, now, randomInt);
 }
 
@@ -564,7 +570,27 @@ function evaluateHand(player: Player, hand: Hand, dealerBlackjack: boolean, deal
   return { result: "push", payout: hand.stake };
 }
 
-function applyBetSteal(table: Table, player: Player): void {
+function reverseBetSteal(table: Table, player: Player): void {
+  const hand = player.betStealHand === null ? undefined : player.hands[player.betStealHand];
+  if (!hand || !hand.result || hand.result === "push") return;
+  const amount = hand.stake;
+  if (amount <= 0) return;
+  const opponents = table.players.filter((candidate) => candidate.id !== player.id);
+  if (opponents.length === 0) return;
+  if (hand.result === "win") {
+    for (const opponent of opponents) {
+      opponent.chips += amount;
+      player.chips -= amount;
+    }
+  } else {
+    for (const opponent of opponents) {
+      player.chips += amount;
+      opponent.chips -= amount;
+    }
+  }
+}
+
+function applyBetSteal(table: Table, player: Player, rescored = false): void {
   const hand = player.betStealHand === null ? undefined : player.hands[player.betStealHand];
   if (!hand || !hand.result || hand.result === "push") return;
   const amount = hand.stake;
@@ -578,7 +604,12 @@ function applyBetSteal(table: Table, player: Player): void {
       player.chips += amount;
       player.powerNet += amount;
     }
-    pushLog(table, `${player.name} Bahis Hırsızı ile her rakipten ${amount} fiş çaldı`);
+    pushLog(
+      table,
+      rescored
+        ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: her rakipten ${amount} fiş kazandı`
+        : `${player.name} Bahis Hırsızı ile her rakipten ${amount} fiş çaldı`,
+    );
   } else {
     for (const opponent of opponents) {
       player.chips -= amount;
@@ -586,7 +617,12 @@ function applyBetSteal(table: Table, player: Player): void {
       opponent.chips += amount;
       opponent.powerNet += amount;
     }
-    pushLog(table, `${player.name} Bahis Hırsızı yüzünden her rakibe ${amount} fiş ödedi`);
+    pushLog(
+      table,
+      rescored
+        ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: her rakibe ${amount} fiş ödedi`
+        : `${player.name} Bahis Hırsızı yüzünden her rakibe ${amount} fiş ödedi`,
+    );
   }
 }
 
@@ -635,6 +671,10 @@ function applySettledShuffle(table: Table, randomInt: RandomInt): void {
       count: hand.cards.length,
     })),
   );
+  for (const player of table.players) {
+    if (player.powerUsed === "betsteal") reverseBetSteal(table, player);
+    player.powerNet = 0;
+  }
   const cards = entries.flatMap((entry) => entry.hand.cards);
   for (let index = cards.length - 1; index > 0; index--) {
     const swap = randomInt(index + 1);
@@ -672,6 +712,9 @@ function applySettledShuffle(table: Table, randomInt: RandomInt): void {
     player.powerPoints = Math.max(0, player.powerPoints + newPoints - oldPoints);
     hand.result = result;
     hand.payout = payout;
+  }
+  for (const player of table.players) {
+    if (player.powerUsed === "betsteal") applyBetSteal(table, player, true);
   }
 }
 
@@ -895,7 +938,11 @@ export function chat(table: Table, playerId: string, text: string): void {
 
 export function restart(table: Table, actorId: string, now: number, randomInt: RandomInt = defaultRandomInt): void {
   requirePlayer(table, actorId);
-  if (table.players.length < 2) throw new GameError("En az 2 oyuncu gerekli");
+  if (table.phase === "lobby") {
+    requireStartablePlayers(table);
+  } else if (table.players.length < 2) {
+    throw new GameError("En az 2 oyuncu gerekli");
+  }
   beginSession(table, now, randomInt);
   pushLog(table, "Oyun yeniden başlatıldı");
 }

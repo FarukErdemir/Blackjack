@@ -26,191 +26,174 @@ export function Actions({ table, own, socket, connected }: Props) {
   const powerMode = table.settings.mode === "power";
   const powerInventory = [...new Set(own.powerCards)];
   const [stealOpen, setStealOpen] = useState(false);
-  const stealTargets = table.players.filter((player) => player.id !== own.id && player.hands.some((hand) => hand.cards.length > 0));
+  const stealTargets = table.players.filter(
+    (player) => player.id !== own.id && player.hands.some((hand) => hand.cards.length > 0),
+  );
   const transferPrompt = own.powerPrompt === "transfer";
   const equalizerPrompt = own.powerPrompt === "equalizer";
 
+  const headline = transferPrompt || equalizerPrompt
+    ? "Patladın!"
+    : active
+      ? `El ${activeIndex! + 1} / ${own.hands.length}`
+      : otherActive
+        ? "Sıra diğer oyuncuda"
+        : "Eller değerlendiriliyor";
+  const detail = active
+    ? `El toplamı ${handValue(active.cards)} · ${active.doubled ? "ikiye katlandı" : active.fromSplit ? "ayrılmış el" : "normal el"}`
+    : otherActive
+      ? "Diğer oyuncunun kararı bekleniyor"
+      : "Krupiye sırası hazırlanıyor";
+
   return (
-    <section className="action-panel actions-panel" aria-label="Oyun aksiyonları">
-      <div className="action-head">
-        <p className="eyebrow">{own.powerPrompt ? "Güç kartı kararı" : active ? "Sıra sende" : "Bekleniyor"}</p>
-        <h2>{transferPrompt || equalizerPrompt ? "Patladın!" : active ? `El ${activeIndex! + 1} / ${own.hands.length}` : otherActive ? "Sıra diğer oyuncuda" : "Eller değerlendiriliyor"}</h2>
+    <>
+      <div className="bet-summary">
+        <span className={`turn-dot${active || transferPrompt || equalizerPrompt ? "" : " turn-dot--quiet"}`} aria-hidden="true" />
+        <div className="bet-summary__copy">
+          <p className="bet-summary__turn">{headline}</p>
+          <p className="bet-summary__stake">{detail}</p>
+        </div>
       </div>
 
-      {active ? (
-        transferPrompt ? (
-          <div className="power-prompt" role="alertdialog" aria-label="Kart Aktarımı kararı">
-            <p>
-              Patladın! Son çekilen kartı sonraki rakibe aktarmak için <strong>Kart Aktarımı</strong> güç kartını kullanmak ister misin?
-            </p>
-            <div className="action-buttons">
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => socket.emit("usePower", "transfer")}
-                disabled={!connected}
-              >
-                Evet, kartı aktar
-              </button>
-              <button
-                type="button"
-                className="button"
-                onClick={() => socket.emit("declinePower")}
-                disabled={!connected}
-              >
-                Hayır, batır
-              </button>
-            </div>
-          </div>
-        ) : equalizerPrompt ? (
-          <div className="power-prompt" role="alertdialog" aria-label="Eşitleme kararı">
-            <p>
-              Patladın! Batmamak için <strong>Eşitleme</strong> güç kartını kullanmak ister misin?
-            </p>
-            <div className="action-buttons">
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => socket.emit("usePower", "equalizer")}
-                disabled={!connected}
-              >
-                Evet, batma
-              </button>
-              <button
-                type="button"
-                className="button"
-                onClick={() => socket.emit("declinePower")}
-                disabled={!connected}
-              >
-                Hayır, batır
-              </button>
-            </div>
-          </div>
-        ) : (
-        <>
-          <div className="active-hand-summary">
-            <span>El toplamı</span>
-            <strong>{handValue(active.cards)}</strong>
-            <span className="muted">{active.doubled ? "ikiye katlandı" : active.fromSplit ? "ayrılmış el" : "normal el"}</span>
-          </div>
-          <div className="action-buttons">
-            <button type="button" className="button button-primary" onClick={() => socket.emit("hit")} disabled={!connected}>
-              Kart çek
+      <div className="action-group" role="group" aria-label="Blackjack aksiyonları">
+        {transferPrompt ? (
+          <>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => socket.emit("usePower", "transfer")}
+              disabled={!connected}
+            >
+              Kartı aktar
             </button>
-            <button type="button" className="button" onClick={() => socket.emit("stand")} disabled={!connected}>
+            <button type="button" className="btn btn--secondary" onClick={() => socket.emit("declinePower")} disabled={!connected}>
+              Batır
+            </button>
+          </>
+        ) : equalizerPrompt ? (
+          <>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => socket.emit("usePower", "equalizer")}
+              disabled={!connected}
+            >
+              Eşitlemeyi kullan
+            </button>
+            <button type="button" className="btn btn--secondary" onClick={() => socket.emit("declinePower")} disabled={!connected}>
+              Batır
+            </button>
+          </>
+        ) : active ? (
+          <>
+            <button type="button" className="btn btn--secondary" onClick={() => socket.emit("hit")} disabled={!connected}>
+              Kart İste
+            </button>
+            <button type="button" className="btn btn--primary" onClick={() => socket.emit("stand")} disabled={!connected}>
               Dur
             </button>
             <button
               type="button"
-              className="button"
+              className="btn btn--secondary"
               onClick={() => socket.emit("double")}
               disabled={!connected || !canDouble}
-              title={canDouble ? "Bahsi ikiye katla ve tek kart çek" : "İkiye katlamak için iki kart ve yeterli fiş gerekir"}
+              title={canDouble ? "Bahsi ikiye katla ve tek kart çek" : "İkiye katlamak için iki kart ve yeterli jeton gerekir"}
             >
-              İkiye katla
+              İkiye Katla
             </button>
             <button
               type="button"
-              className="button"
+              className="btn btn--ghost"
               onClick={() => socket.emit("split")}
               disabled={!connected || !canSplit}
-              title={canSplit ? "Aynı ranktaki kartları ayır" : "Ayırmak için aynı rankta iki kart ve yeterli fiş gerekir"}
+              title={canSplit ? "Aynı ranktaki kartları ayır" : "Ayırmak için aynı rankta iki kart ve yeterli jeton gerekir"}
             >
-              Ayır
+              Böl
             </button>
-          </div>
-          {powerMode && (
-            <div className="power-tray">
-              <span className="power-tray-label">✦ {own.powerPoints} güç puanı</span>
-              {own.powerUsed ? (
-                <span className="power-note">
-                  Bu tur kullandın: {findPowerCard(own.powerUsed)?.name ?? own.powerUsed}
-                </span>
-              ) : powerInventory.length === 0 ? (
-                <span className="power-note">
-                  {table.settings.powerMode === "deck"
-                    ? "Bahis turunda desteden güç kartı çekebilirsin."
-                    : "Bahis turunda güç kartı alabilirsin."}
-                </span>
+          </>
+        ) : (
+          <span className="action-wait-message">{otherActive ? "Diğer oyuncular oynuyor…" : "Eller değerlendiriliyor…"}</span>
+        )}
+      </div>
+
+      {active && !transferPrompt && !equalizerPrompt && powerMode && (
+        <div className="power-tray arden-power-tray">
+          <span className="power-tray-label">✦ {own.powerPoints} güç puanı</span>
+          {own.powerUsed ? (
+            <span className="power-note">
+              Bu tur kullandın: {findPowerCard(own.powerUsed)?.name ?? own.powerUsed}
+            </span>
+          ) : powerInventory.length === 0 ? (
+            <span className="power-note">
+              {table.settings.powerMode === "deck"
+                ? "Bahis turunda desteden güç kartı çekebilirsin."
+                : "Bahis turunda güç kartı alabilirsin."}
+            </span>
+          ) : (
+            powerInventory.map((id) => {
+              const card = findPowerCard(id);
+              if (!card) return null;
+              if (card.id === "transfer") {
+                return (
+                  <span className="power-note" key={id} title={card.description}>
+                    {card.name}: patlama anında sorulur
+                  </span>
+                );
+              }
+              if (card.id === "shuffle") {
+                return (
+                  <span className="power-note" key={id} title={card.description}>
+                    {card.name}: el sonuçlandıktan sonra kullanılır
+                  </span>
+                );
+              }
+              return (
+                <button
+                  type="button"
+                  className="btn btn--secondary power-use"
+                  key={id}
+                  onClick={() => {
+                    if (id === "steal") setStealOpen((open) => !open);
+                    else socket.emit("usePower", id);
+                  }}
+                  disabled={!connected}
+                  title={card.description}
+                >
+                  {card.name}
+                </button>
+              );
+            })
+          )}
+          {!own.powerUsed && stealOpen && powerInventory.includes("steal") && (
+            <div className="power-steal arden-power-steal">
+              <span className="power-note">Çalınacak kartı seç:</span>
+              {stealTargets.length === 0 ? (
+                <span className="power-note">Rakiplerde çalınacak kart yok.</span>
               ) : (
-                powerInventory.map((id) => {
-                  const card = findPowerCard(id);
-                  if (!card) return null;
-                  if (card.id === "transfer") {
-                    return (
-                      <span className="power-note" key={id} title={card.description}>
-                        {card.name}: patlama anında sorulur
-                      </span>
-                    );
-                  }
-                  if (card.id === "shuffle") {
-                    return (
-                      <span className="power-note" key={id} title={card.description}>
-                        {card.name}: el sonuçlandıktan sonra kullanılır
-                      </span>
-                    );
-                  }
-                  return (
-                    <button
-                      type="button"
-                      className="button button-small power-use"
-                      key={id}
-                      onClick={() => {
-                        if (id === "steal") setStealOpen((open) => !open);
-                        else socket.emit("usePower", id);
-                      }}
-                      disabled={!connected}
-                      title={card.description}
-                    >
-                      {card.name} kullan
-                    </button>
-                  );
-                })
-              )}
-              {!own.powerUsed && stealOpen && powerInventory.includes("steal") && (
-                <div className="power-steal">
-                  <span className="power-note">Çalınacak kartı seç:</span>
-                  {stealTargets.length === 0 ? (
-                    <span className="power-note">Rakiplerde çalınacak kart yok.</span>
-                  ) : (
-                    stealTargets.flatMap((opponent) =>
-                      opponent.hands.flatMap((hand, handIndex) =>
-                        hand.cards.map((stolenCard, cardIndex) => (
-                          <button
-                            type="button"
-                            className="button button-small power-use"
-                            key={`${opponent.id}-${handIndex}-${cardIndex}`}
-                            onClick={() => {
-                              socket.emit("usePower", "steal", opponent.id, handIndex, cardIndex);
-                              setStealOpen(false);
-                            }}
-                            disabled={!connected}
-                            title={cardLabel(stolenCard)}
-                          >
-                            {opponent.name} · El {handIndex + 1}: {cardLabel(stolenCard)}
-                          </button>
-                        )),
-                      ),
-                    )
-                  )}
-                </div>
+                stealTargets.flatMap((opponent) =>
+                  opponent.hands.flatMap((hand, handIndex) =>
+                    hand.cards.map((stolenCard, cardIndex) => (
+                      <button
+                        type="button"
+                        className="btn btn--ghost power-use"
+                        key={`${opponent.id}-${handIndex}-${cardIndex}`}
+                        onClick={() => {
+                          socket.emit("usePower", "steal", opponent.id, handIndex, cardIndex);
+                          setStealOpen(false);
+                        }}
+                        disabled={!connected}
+                        title={cardLabel(stolenCard)}
+                      >
+                        {opponent.name} · El {handIndex + 1}: {cardLabel(stolenCard)}
+                      </button>
+                    )),
+                  ),
+                )
               )}
             </div>
           )}
-          <p className="form-note action-note">
-            {active.cards.length === 2
-              ? "Kart çekebilir, durabilir, ikiye katlayabilir veya aynı ranktaki kartları ayırabilirsin."
-              : "Kart çektikten sonra yalnızca dur veya devam edebilirsin."}
-          </p>
-        </>
-        )
-      ) : (
-        <div className="waiting-state">
-          <span className="waiting-spinner" aria-hidden="true" />
-          <p>{otherActive ? "Diğer oyuncular oynuyor…" : "Eller değerlendiriliyor…"}</p>
-          <p className="form-note">Süre sonunda aktif eller otomatik durur.</p>
         </div>
       )}
-    </section>
+    </>
   );
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { TableSummary } from "shared";
 import { PHASE_LABEL, formatChips } from "../ui";
 import { CardView } from "./Card";
+import { TopBar } from "./TopBar";
 
 type Props = {
   tables: TableSummary[];
@@ -56,7 +57,9 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
   const openTables = tables.filter((table) => table.phase === "lobby" && table.players < table.capacity);
 
   return (
-    <main className="menu">
+    <>
+      <TopBar connected={connected} playerName={name || defaultName} meta="Sosyal blackjack" />
+      <main className="menu arden-menu">
       <header className="menu-hero">
         <p className="eyebrow">Çok oyunculu · 2-4 kişi · çok masa</p>
         <h1>Blackjack</h1>
@@ -142,7 +145,7 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
           <div className="rules-mini">
             <h3>Kısa kurallar</h3>
             <ul>
-              <li>Her oyuncu 1000 fişle başlar, bahis 10-500 fiş arasındadır.</li>
+              <li>Her oyuncu 1000 jetonla başlar, bahis 10-500 jeton arasındadır.</li>
               <li>Blackjack 3:2 öder; krupiye 17'de durur (ayarla H17'ye alınabilir).</li>
               <li>Krupiyenin kapalı kartı, sıra çözülene kadar gizli kalır.</li>
               <li>Sigorta yalnızca krupiye A gösterdiğinde açılır.</li>
@@ -176,7 +179,7 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
                         {table.players}/{table.capacity} oyuncu · {table.online} çevrimiçi
                       </span>
                       <span>
-                        {formatChips(table.minBet)}–{formatChips(table.maxBet)} fiş
+                        {formatChips(table.minBet)}–{formatChips(table.maxBet)} jeton
                       </span>
                     </div>
                     <button
@@ -199,6 +202,7 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
         <span>Masa koduyla arkadaşlarını davet et.</span>
         <span>Tarayıcıda çalışır; kurulum gerekmez.</span>
       </footer>
-    </main>
+      </main>
+    </>
   );
 }

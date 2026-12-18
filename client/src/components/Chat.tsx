@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ClientTable } from "shared";
-import { formatChips } from "../ui";
 import type { GameSocket } from "../socket";
 
 type Props = {
@@ -9,86 +8,89 @@ type Props = {
   ownId: string | null;
   socket: GameSocket;
   connected: boolean;
+  showHeader?: boolean;
 };
 
-export function Chat({ table, ownId, socket, connected }: Props) {
+export function Chat({ table, ownId, socket, connected, showHeader = true }: Props) {
   const [text, setText] = useState("");
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
     const element = listRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [table.log.length]);
 
-  const nameOf = (pid?: string): string => {
-    if (!pid) return "";
-    return table.players.find((player) => player.id === pid)?.name ?? "Oyuncu";
-  };
-
-  const colorOf = (pid?: string): string | undefined => {
-    if (!pid) return undefined;
-    return table.players.find((player) => player.id === pid)?.color;
-  };
+  const playerOf = (pid?: string) => (pid ? table.players.find((player) => player.id === pid) : undefined);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const message = text.trim();
-    if (!message) return;
+    if (!message || !connected) return;
     socket.emit("chat", message);
     setText("");
   };
 
   return (
-    <div className="chat">
-      <div className="chat-head">
-        <h3>Masa günlüğü</h3>
-        <span className="chat-count">{table.log.length}</span>
-      </div>
-      <div className="chat-list" ref={listRef} aria-live="polite">
+    <div className="chat arden-chat">
+      {showHeader && (
+        <div className="chat-head arden-chat-head">
+          <h3>Masa sohbeti</h3>
+          <span className="chat-presence">
+            <span className="chat-presence__dot" aria-hidden="true" />
+            Canlı
+          </span>
+        </div>
+      )}
+
+      <ol className="chat-log arden-chat-log" ref={listRef} role="log" aria-live="polite" aria-label="Masa sohbeti">
         {table.log.map((entry, index) => {
-          const name = nameOf(entry.pid);
-          const color = colorOf(entry.pid);
-          const isOwn = entry.pid === ownId;
+          const player = playerOf(entry.pid);
+          const own = entry.pid === ownId;
+          if (!entry.chat) {
+            return (
+              <li className="chat-system-line" key={`system-${index}-${entry.text.slice(0, 10)}`}>
+                <span>{entry.text}</span>
+              </li>
+            );
+          }
+
+          const initial = (player?.name.trim().charAt(0) || "O").toLocaleUpperCase("tr-TR");
           return (
-            <div
-              key={`${index}-${entry.text.slice(0, 12)}`}
-              className={`chat-line ${entry.chat ? "chat-line-message" : "chat-line-system"} ${isOwn ? "chat-line-own" : ""}`}
-            >
-              {entry.chat ? (
-                <>
-                  <span className="chat-author" style={{ color }}>
-                    {name}
-                  </span>
-                  <span className="chat-text">{entry.text}</span>
-                </>
-              ) : (
-                <span className="chat-text">{entry.text}</span>
-              )}
-            </div>
+            <li className={`chat-message${own ? " chat-message--self" : ""}`} key={`chat-${index}-${entry.text.slice(0, 12)}`}>
+              <span className="avatar avatar--xs arden-chat-avatar" aria-hidden="true">{initial}</span>
+              <div className="chat-message__body">
+                <div className="chat-message__meta">
+                  <strong>{player?.name ?? "Oyuncu"}</strong>
+                  <time>şimdi</time>
+                </div>
+                <p>{entry.text}</p>
+              </div>
+            </li>
           );
         })}
-        {table.log.length === 0 && <p className="chat-empty">Henüz kayıt yok.</p>}
-      </div>
-      <div className="chat-foot">
-        <div className="chat-stats">
-          <span>El {table.round}</span>
-          <span>Sen: {formatChips(table.players.find((player) => player.id === ownId)?.chips ?? 0)} fiş</span>
-        </div>
-        <form className="chat-form" onSubmit={submit}>
-          <input
-            className="chat-input"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            maxLength={200}
-            placeholder={connected ? "Mesaj yaz…" : "Bağlantı bekleniyor…"}
-            aria-label="Sohbet mesajı"
-            disabled={!connected}
-          />
-          <button type="submit" className="button button-small" disabled={!connected || !text.trim()}>
-            Gönder
-          </button>
-        </form>
-      </div>
+        {table.log.length === 0 && <li className="chat-empty">Henüz mesaj yok. İlk sözü sen söyle.</li>}
+      </ol>
+
+      <form className="chat-form arden-chat-form" onSubmit={submit}>
+        <label className="sr-only" htmlFor={`chat-input-${showHeader ? "drawer" : "rail"}`}>Sohbete mesaj yaz</label>
+        <input
+          id={`chat-input-${showHeader ? "drawer" : "rail"}`}
+          className="chat-form__input"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          maxLength={200}
+          placeholder={connected ? "Masaya bir şey söyle..." : "Bağlantı bekleniyor…"}
+          autoComplete="off"
+          enterKeyHint="send"
+          disabled={!connected}
+        />
+        <button type="submit" className="send-button" disabled={!connected || !text.trim()} aria-label="Mesajı gönder">
+          <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.5 3.5 3.8 10.2l6.7 3.3 3.3 6.7 6.7-16.7Z" />
+            <path d="m10.5 13.5 4.7-4.7" />
+          </svg>
+        </button>
+      </form>
     </div>
   );
 }

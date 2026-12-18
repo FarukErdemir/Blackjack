@@ -102,7 +102,6 @@ export type ClientToServerEvents = {
   kick: (targetId: string) => void;
   setBet: (amount: number) => void;
   setReady: (ready: boolean) => void;
-  deal: () => void;
   insurance: (amount: number) => void;
   split: () => void;
   hit: () => void;
