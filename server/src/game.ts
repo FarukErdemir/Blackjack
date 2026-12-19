@@ -66,6 +66,24 @@ function pushLog(table: Table, text: string, pid?: string, chat = false): void {
   if (table.log.length > LOG_LIMIT) table.log.splice(0, table.log.length - LOG_LIMIT);
 }
 
+function formatFinalHand(cards: Card[]): string {
+  return `${cards.map(cardLabel).join(", ")} · ${handValue(cards)}`;
+}
+
+function formatHandStatus(hand: Hand): string {
+  if (hand.status === "blackjack") return "blackjack";
+  if (hand.status === "bust") return "battı";
+  return "durdu";
+}
+
+function formatHandNet(hand: Hand): string {
+  if (hand.result === "push") return "berabere · 0 fiş";
+  const net = (hand.payout ?? 0) - hand.stake;
+  if (net > 0) return `kazandı · +${net} fiş`;
+  if (net < 0) return `kaybetti · ${net} fiş`;
+  return "0 fiş";
+}
+
 function requirePlayer(table: Table, playerId: string): Player {
   const player = table.players.find((candidate) => candidate.id === playerId);
   if (!player) throw new GameError("Oyuncu bulunamadı");
@@ -88,8 +106,10 @@ function allHandsDone(table: Table): boolean {
   return table.players.every((player) => player.hands.every((hand) => hand.status !== "active"));
 }
 
-function hasLiveStandHand(table: Table): boolean {
-  return table.players.some((player) => player.hands.some((hand) => hand.status === "stand"));
+function hasLiveHand(table: Table): boolean {
+  return table.players.some((player) =>
+    player.hands.some((hand) => hand.status === "stand" || hand.status === "blackjack"),
+  );
 }
 
 function chipLeader(table: Table): string | undefined {
@@ -141,6 +161,8 @@ function beginSession(table: Table, now: number, randomInt: RandomInt): void {
     player.betStealHand = null;
   }
   table.dealer = { cards: [], revealed: false };
+  delete table.turnOrder;
+  delete table.betStealLedger;
   table.shoe = shuffledShoe(randomInt);
   table.powerDeck =
     table.settings.mode === "power" && table.settings.powerMode === "deck"
@@ -321,6 +343,8 @@ function dealInternal(table: Table, now: number, randomInt: RandomInt): void {
   }
   const offset = turnStartIndex(table);
   const dealOrder = table.players.map((_, index) => table.players[(index + offset) % table.players.length]);
+  table.turnOrder = dealOrder.map((player) => player.id);
+  table.betStealLedger = [];
   for (let pass = 0; pass < 2; pass++) {
     for (const player of dealOrder) player.hands[0].cards.push(drawCard(table));
   }
@@ -391,24 +415,41 @@ function turnStartIndex(table: Table): number {
   return (table.round - 1) % table.players.length;
 }
 
-/** Sırayı dairesel olarak ilerletir; güç modunda tur başlangıcı her elde kayar. */
+/** Dağıtımda kilitlenen sırayı izler; oyuncu ayrılsa bile yarım kalan elin sırası kaymaz. */
 function beginTurn(table: Table, afterId: string | null, now: number): void {
   for (const player of table.players) player.activeHand = null;
-  const count = table.players.length;
-  if (count === 0) {
+  const order = table.turnOrder && table.turnOrder.length > 0
+    ? table.turnOrder
+    : table.players.map((player) => player.id);
+  if (order.length === 0) {
     settle(table, now, false);
     return;
   }
-  const start = turnStartIndex(table);
-  let index = afterId === null ? start : (table.players.findIndex((player) => player.id === afterId) + 1) % count;
-  const steps = afterId === null ? count : (start - index + count) % count;
-  for (let step = 0; step < steps; step++) {
-    const active = activeHandIndex(table.players[index]);
-    if (active >= 0) {
-      table.players[index].activeHand = active;
-      return;
+  const afterIndex = afterId === null ? -1 : order.indexOf(afterId);
+  let index = (afterIndex + 1) % order.length;
+  for (let step = 0; step < order.length; step++) {
+    const candidate = table.players.find((player) => player.id === order[index]);
+    index = (index + 1) % order.length;
+    if (!candidate) continue;
+    const active = activeHandIndex(candidate);
+    if (active < 0) continue;
+    const hand = candidate.hands[active];
+    if (handValue(hand.cards) > 21) {
+      // Kart Aktarımı ile hedefe giden el sırası gelince savunma hakkını burada sorar.
+      if (candidate.powerUsed === "equalizer") {
+        hand.status = "stand";
+        pushLog(table, `${candidate.name} Eşitleme sayesinde batmadı`);
+        continue;
+      }
+      if (offerEqualizer(table, candidate) || offerTransfer(table, candidate)) {
+        candidate.activeHand = active;
+        return;
+      }
+      hand.status = "bust";
+      continue;
     }
-    index = (index + 1) % count;
+    candidate.activeHand = active;
+    return;
   }
   settle(table, now, false);
 }
@@ -570,24 +611,33 @@ function evaluateHand(player: Player, hand: Hand, dealerBlackjack: boolean, deal
   return { result: "push", payout: hand.stake };
 }
 
-function reverseBetSteal(table: Table, player: Player): void {
-  const hand = player.betStealHand === null ? undefined : player.hands[player.betStealHand];
-  if (!hand || !hand.result || hand.result === "push") return;
-  const amount = hand.stake;
-  if (amount <= 0) return;
-  const opponents = table.players.filter((candidate) => candidate.id !== player.id);
-  if (opponents.length === 0) return;
-  if (hand.result === "win") {
-    for (const opponent of opponents) {
-      opponent.chips += amount;
-      player.chips -= amount;
-    }
-  } else {
-    for (const opponent of opponents) {
-      player.chips += amount;
-      opponent.chips -= amount;
-    }
+function betStealLedger(table: Table): NonNullable<Table["betStealLedger"]> {
+  if (!table.betStealLedger) table.betStealLedger = [];
+  return table.betStealLedger;
+}
+
+function moveBetStealChips(table: Table, from: Player, to: Player, requested: number): number {
+  const amount = Math.min(requested, Math.max(0, from.chips));
+  if (amount <= 0) return 0;
+  from.chips -= amount;
+  to.chips += amount;
+  from.powerNet -= amount;
+  to.powerNet += amount;
+  betStealLedger(table).push({ from: from.id, to: to.id, amount });
+  return amount;
+}
+
+function reverseBetSteal(table: Table): void {
+  const ledger = table.betStealLedger ?? [];
+  for (let index = ledger.length - 1; index >= 0; index--) {
+    const entry = ledger[index];
+    const from = table.players.find((candidate) => candidate.id === entry.from);
+    const to = table.players.find((candidate) => candidate.id === entry.to);
+    if (!from || !to) continue;
+    from.chips += entry.amount;
+    to.chips -= entry.amount;
   }
+  table.betStealLedger = [];
 }
 
 function applyBetSteal(table: Table, player: Player, rescored = false): void {
@@ -598,31 +648,49 @@ function applyBetSteal(table: Table, player: Player, rescored = false): void {
   const opponents = table.players.filter((candidate) => candidate.id !== player.id);
   if (opponents.length === 0) return;
   if (hand.result === "win") {
+    let total = 0;
     for (const opponent of opponents) {
-      opponent.chips -= amount;
-      opponent.powerNet -= amount;
-      player.chips += amount;
-      player.powerNet += amount;
+      total += moveBetStealChips(table, opponent, player, amount);
     }
+    const full = total === amount * opponents.length;
     pushLog(
       table,
-      rescored
-        ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: her rakipten ${amount} fiş kazandı`
-        : `${player.name} Bahis Hırsızı ile her rakipten ${amount} fiş çaldı`,
+      full
+        ? rescored
+          ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: her rakipten ${amount} fiş kazandı`
+          : `${player.name} Bahis Hırsızı ile her rakipten ${amount} fiş çaldı`
+        : rescored
+          ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: rakiplerden toplam ${total} fiş kazandı`
+          : `${player.name} Bahis Hırsızı ile rakiplerden toplam ${total} fiş çaldı`,
     );
   } else {
+    let total = 0;
     for (const opponent of opponents) {
-      player.chips -= amount;
-      player.powerNet -= amount;
-      opponent.chips += amount;
-      opponent.powerNet += amount;
+      total += moveBetStealChips(table, player, opponent, amount);
     }
+    const full = total === amount * opponents.length;
     pushLog(
       table,
-      rescored
-        ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: her rakibe ${amount} fiş ödedi`
-        : `${player.name} Bahis Hırsızı yüzünden her rakibe ${amount} fiş ödedi`,
+      full
+        ? rescored
+          ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: her rakibe ${amount} fiş ödedi`
+          : `${player.name} Bahis Hırsızı yüzünden her rakibe ${amount} fiş ödedi`
+        : rescored
+          ? `${player.name} Bahis Hırsızı etkisi yeniden hesaplandı: rakiplere toplam ${total} fiş ödedi`
+          : `${player.name} Bahis Hırsızı yüzünden rakiplere toplam ${total} fiş ödedi`,
     );
+  }
+}
+
+function logFinalHands(table: Table): void {
+  for (const player of table.players) {
+    player.hands.forEach((hand, index) => {
+      const label = player.hands.length > 1 ? ` (${index + 1}. el)` : "";
+      pushLog(
+        table,
+        `${player.name}${label}: ${formatFinalHand(hand.cards)} · ${formatHandStatus(hand)} · ${formatHandNet(hand)}`,
+      );
+    });
   }
 }
 
@@ -630,7 +698,7 @@ function settle(table: Table, now: number, dealerBlackjack: boolean): void {
   if (table.phase === "settled" || table.phase === "over") return;
   table.dealer.revealed = true;
   const dealerFrozen = table.players.some((player) => player.powerUsed === "freeze");
-  if (!dealerBlackjack && !dealerFrozen && hasLiveStandHand(table)) playDealer(table);
+  if (!dealerBlackjack && !dealerFrozen && hasLiveHand(table)) playDealer(table);
   const dealerTotal = handValue(table.dealer.cards);
   const dealerBust = dealerTotal > 21;
   for (const player of table.players) {
@@ -652,12 +720,18 @@ function settle(table: Table, now: number, dealerBlackjack: boolean): void {
       }
     }
   }
+  table.betStealLedger = [];
   for (const player of table.players) {
     if (player.powerUsed === "betsteal") applyBetSteal(table, player);
   }
   table.phase = "settled";
   table.deadline = now + SETTLE_MS;
   pushLog(table, dealerBlackjack ? "Krupiye blackjack yaptı" : dealerBust ? "Krupiye battı" : "El tamamlandı");
+  pushLog(
+    table,
+    `Krupiye: ${formatFinalHand(table.dealer.cards)} · ${dealerBlackjack ? "blackjack" : dealerBust ? "battı" : "durdu"}`,
+  );
+  logFinalHands(table);
 }
 
 function applySettledShuffle(table: Table, randomInt: RandomInt): void {
@@ -671,10 +745,8 @@ function applySettledShuffle(table: Table, randomInt: RandomInt): void {
       count: hand.cards.length,
     })),
   );
-  for (const player of table.players) {
-    if (player.powerUsed === "betsteal") reverseBetSteal(table, player);
-    player.powerNet = 0;
-  }
+  reverseBetSteal(table);
+  for (const player of table.players) player.powerNet = 0;
   const cards = entries.flatMap((entry) => entry.hand.cards);
   for (let index = cards.length - 1; index > 0; index--) {
     const swap = randomInt(index + 1);
@@ -682,9 +754,6 @@ function applySettledShuffle(table: Table, randomInt: RandomInt): void {
     cards[index] = cards[swap]!;
     cards[swap] = card;
   }
-  const dealerBlackjack = dealerHasBlackjack(table);
-  const dealerTotal = handValue(table.dealer.cards);
-  const dealerBust = dealerTotal > 21;
   let offset = 0;
   for (const entry of entries) {
     const dealt = cards.slice(offset, offset + entry.count);
@@ -695,6 +764,14 @@ function applySettledShuffle(table: Table, randomInt: RandomInt): void {
     if (total > 21) hand.status = player.powerUsed === "equalizer" ? "stand" : "bust";
     else if (total === 21 && dealt.length === 2 && !hand.fromSplit) hand.status = "blackjack";
     else hand.status = "stand";
+  }
+  const dealerFrozen = table.players.some((player) => player.powerUsed === "freeze");
+  const dealerBlackjack = dealerHasBlackjack(table);
+  if (!dealerBlackjack && !dealerFrozen && hasLiveHand(table)) playDealer(table);
+  const dealerTotal = handValue(table.dealer.cards);
+  const dealerBust = dealerTotal > 21;
+  for (const entry of entries) {
+    const { player, hand } = entry;
     const { result, payout } = evaluateHand(player, hand, dealerBlackjack, dealerBust, dealerTotal);
     player.chips += payout - entry.payout;
     const oldPoints =
@@ -716,6 +793,8 @@ function applySettledShuffle(table: Table, randomInt: RandomInt): void {
   for (const player of table.players) {
     if (player.powerUsed === "betsteal") applyBetSteal(table, player, true);
   }
+  pushLog(table, `Krupiye: ${formatFinalHand(table.dealer.cards)} · ${dealerBlackjack ? "blackjack" : dealerBust ? "battı" : "durdu"}`);
+  logFinalHands(table);
 }
 
 function nextRoundInternal(table: Table, now: number): void {
@@ -809,8 +888,8 @@ export function usePower(
     player.powerCards.splice(index, 1);
     player.powerUsed = card.id;
     player.powerPrompt = null;
-    applySettledShuffle(table, randomInt);
     pushLog(table, `${player.name} ${card.name} güç kartıyla herkesin elini karıştırdı`);
+    applySettledShuffle(table, randomInt);
     return;
   }
   if (table.phase !== "playing") throw new GameError("Güç kartı yalnızca oyun sırasında kullanılır");
@@ -839,8 +918,8 @@ export function usePower(
     hand.cards.pop();
     targetHand.cards.push(movedCard);
     const targetTotal = handValue(targetHand.cards);
-    if (targetTotal > 21) targetHand.status = "bust";
-    else if (targetTotal === 21) targetHand.status = "stand";
+    // Hedef henüz sırada değil: 21'i geçen el active kalır, savunma sırası gelince beginTurn'de sorulur.
+    if (targetTotal === 21) targetHand.status = "stand";
     player.powerPrompt = null;
     player.powerCards.splice(index, 1);
     player.powerUsed = card.id;
@@ -1036,7 +1115,10 @@ export function tick(table: Table, now: number): boolean {
           if (pending && pending.status === "active") pending.status = "bust";
           player.powerPrompt = null;
         }
-        for (const hand of player.hands) if (hand.status === "active") hand.status = "stand";
+        for (const hand of player.hands) {
+          if (hand.status !== "active") continue;
+          hand.status = handValue(hand.cards) > 21 ? "bust" : "stand";
+        }
         player.activeHand = null;
       }
       settle(table, now, false);

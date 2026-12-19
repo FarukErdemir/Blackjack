@@ -155,7 +155,9 @@ body {
 }
 
 .arden-arena {
-  height: calc(100vh - var(--topbar-h));
+  grid-template-columns: minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
 }
 
 .arden-table-stage {
@@ -168,8 +170,7 @@ body {
 }
 
 .arden-table-stage > .stage-meta,
-.arden-table-stage > .table-scene,
-.arden-table-stage > .action-dock {
+.arden-table-stage > .table-scene {
   flex: 0 0 auto;
 }
 
@@ -179,38 +180,6 @@ body {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-}
-
-.game-betting .arden-table-stage,
-.game-settled .arden-table-stage,
-.game-over .arden-table-stage {
-  justify-content: flex-start;
-  padding: 12px 24px 16px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-color: rgba(216, 183, 123, 0.25) transparent;
-  scrollbar-width: thin;
-}
-
-.game-betting .arden-table-stage > .stage-meta,
-.game-betting .arden-table-stage > .table-scene,
-.game-settled .arden-table-stage > .stage-meta,
-.game-settled .arden-table-stage > .table-scene,
-.game-over .arden-table-stage > .stage-meta,
-.game-over .arden-table-stage > .table-scene {
-  width: min(1040px, 100%, calc((100vh - 410px) * 1.7333));
-}
-
-.game-betting .arden-table-stage > .stage-meta,
-.game-settled .arden-table-stage > .stage-meta,
-.game-over .arden-table-stage > .stage-meta {
-  margin-bottom: 6px;
-}
-
-.game-betting .arden-table-stage > .action-dock,
-.game-settled .arden-table-stage > .action-dock,
-.game-over .arden-table-stage > .action-dock {
-  margin-top: 10px;
 }
 
 .arden-stage-meta {
@@ -493,7 +462,42 @@ body {
 }
 
 .deal-card {
-  animation: arden-card-arrive 0.48s var(--ease-out) both;
+  --deal-from-x: 12cqw;
+  --deal-from-y: -7cqw;
+  --deal-from-rotate: 9deg;
+  animation: arden-card-arrive 0.52s var(--ease-out) both;
+  animation-delay: var(--deal-delay, 0ms);
+}
+
+/* Kartlar krupiyeden ilgili koltuğa doğru kayarak gelir. */
+.arden-seat[data-slot="left"] .deal-card {
+  --deal-from-x: 22cqw;
+  --deal-from-y: -14cqw;
+  --deal-from-rotate: 10deg;
+}
+
+.arden-seat[data-slot="right"] .deal-card {
+  --deal-from-x: -22cqw;
+  --deal-from-y: -14cqw;
+  --deal-from-rotate: -10deg;
+}
+
+.arden-seat[data-slot="bottom"] .deal-card {
+  --deal-from-x: 0cqw;
+  --deal-from-y: -16cqw;
+  --deal-from-rotate: -3deg;
+}
+
+.arden-seat[data-slot="bottom-left"] .deal-card {
+  --deal-from-x: 13cqw;
+  --deal-from-y: -20cqw;
+  --deal-from-rotate: 6deg;
+}
+
+.arden-seat[data-slot="lower-right"] .deal-card {
+  --deal-from-x: -15cqw;
+  --deal-from-y: -18cqw;
+  --deal-from-rotate: -7deg;
 }
 
 .playing-card--small {
@@ -792,10 +796,281 @@ body {
 
 /* Bahis fazı */
 
-.command-betting .arden-command-dock {
+.center-popup {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  pointer-events: none;
+  animation: toast-in 180ms var(--ease-out) both;
+}
+
+.center-popup__panel {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 22px;
+  border: 1px solid rgba(216, 183, 123, 0.32);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(14, 49, 40, 0.68), rgba(5, 22, 18, 0.62));
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+  scrollbar-color: rgba(216, 183, 123, 0.25) transparent;
+  scrollbar-width: thin;
+}
+
+.center-popup .arden-bet-panel {
   grid-template-columns: minmax(0, 1fr);
-  align-items: stretch;
-  width: min(940px, calc(100% - 32px));
+  grid-template-areas:
+    "intro"
+    "chips"
+    "input"
+    "ready";
+  gap: 12px;
+}
+
+.center-popup .bet-input-row .field {
+  flex: 1 1 auto;
+}
+
+.center-popup .bet-ready-row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(216, 183, 123, 0.12);
+}
+
+.center-popup .bet-ready-row p {
+  flex: 1 1 200px;
+  max-width: none;
+  margin: 0;
+  text-align: left;
+  font-size: 12px;
+}
+
+.center-popup .bet-ready-row .btn--primary {
+  flex: 0 0 auto;
+  min-width: 132px;
+}
+
+/* Aksiyon, sigorta ve sonuç popup'ları */
+
+.center-popup.result-popup .center-popup__panel {
+  width: min(620px, 100%);
+}
+
+.turn-popup .center-popup__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.turn-popup .bet-summary {
+  min-width: 0;
+}
+
+.turn-popup .action-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-content: stretch;
+  gap: 10px;
+  width: 100%;
+}
+
+.turn-popup .action-group .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 14px;
+}
+
+.turn-popup .action-wait-message {
+  grid-column: 1 / -1;
+  padding: 10px 0;
+  text-align: center;
+}
+
+.turn-popup .deck-preview {
+  width: 100%;
+}
+
+.turn-popup .power-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid rgba(216, 183, 123, 0.14);
+}
+
+.turn-popup .insurance-upcard {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(216, 183, 123, 0.16);
+  border-radius: 14px;
+  background: rgba(4, 17, 14, 0.36);
+  font-size: 12px;
+}
+
+.turn-popup .insurance-upcard strong {
+  margin-left: auto;
+  color: var(--brass-light);
+  font-size: 13px;
+}
+
+.turn-popup .insurance-copy {
+  flex: 0 0 auto;
+  margin: 0;
+  color: var(--mist);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.turn-popup .insurance-copy strong {
+  color: var(--porcelain);
+}
+
+.turn-popup .decision-made {
+  border-color: rgba(216, 183, 123, 0.2);
+  background: rgba(4, 17, 14, 0.42);
+  font-size: 13px;
+}
+
+.turn-popup .decision-made p {
+  font-size: 13px;
+}
+
+/* Sonuç banner'ı */
+
+.result-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0 16px;
+  border-bottom: 1px solid rgba(216, 183, 123, 0.14);
+  text-align: center;
+}
+
+.result-banner__eyebrow {
+  margin: 0;
+  color: var(--mist);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.result-banner__eyebrow strong {
+  color: var(--porcelain);
+  font-weight: 600;
+}
+
+.result-banner__title {
+  margin: 6px 0 0;
+  color: var(--porcelain);
+  font-family: var(--font-display);
+  font-size: clamp(32px, 4.8vw, 48px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+}
+
+.result-banner--win .result-banner__title {
+  color: var(--brass-light);
+}
+
+.result-banner--lose .result-banner__title {
+  color: var(--coral-light);
+}
+
+.result-banner__amount {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 0;
+  line-height: 1;
+}
+
+.result-banner__amount strong {
+  color: var(--porcelain);
+  font-family: var(--font-display);
+  font-size: clamp(54px, 8vw, 88px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  text-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+}
+
+.result-banner--win .result-banner__amount strong {
+  color: var(--brass-light);
+  text-shadow: 0 0 36px rgba(242, 201, 107, 0.34);
+}
+
+.result-banner--lose .result-banner__amount strong {
+  color: var(--coral-light);
+}
+
+.result-banner--push .result-banner__amount strong {
+  color: var(--mist);
+}
+
+.result-banner__amount span {
+  color: var(--mist);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.result-banner__balance {
+  margin: 8px 0 0;
+  color: var(--mist);
+  font-size: 12px;
+}
+
+.turn-popup .result-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.turn-popup .result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.turn-popup .result-actions .btn {
+  min-width: 140px;
+}
+
+.turn-popup .over-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.turn-popup .over-actions .btn {
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+.turn-popup .over-ranking {
+  display: grid;
+  gap: 6px;
 }
 
 .arden-bet-panel {
@@ -898,6 +1173,15 @@ body {
 
 .bet-quick-chip:disabled {
   opacity: 0.38;
+}
+
+.bet-quick-chip--pearl {
+  background: linear-gradient(145deg, #fbf3e4, #cdbfa4 56%, #8a7b62);
+  color: #2a2116;
+}
+
+.bet-quick-chip--wine {
+  background: linear-gradient(145deg, #d59aa8, #8b3d54 56%, #4b1d2b);
 }
 
 .bet-quick-chip--green {
@@ -1315,7 +1599,26 @@ body {
 /* ---------- Sosyal sütun uyarlamaları ---------- */
 
 .arden-social-rail {
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: linear-gradient(180deg, rgba(8, 31, 25, 0.98), rgba(4, 17, 14, 0.99));
+  scrollbar-color: rgba(216, 183, 123, 0.25) transparent;
+  scrollbar-width: thin;
+}
+
+.arden-social-rail .power-shop {
+  flex: none;
+  margin-top: 16px;
+  padding-top: 14px;
+}
+
+.arden-social-rail .power-deck-draw {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.arden-social-rail .power-list {
+  gap: 7px;
 }
 
 .arden-people-list {
@@ -1843,13 +2146,16 @@ body {
 }
 
 @keyframes arden-card-arrive {
-  from {
+  0% {
     opacity: 0;
-    transform: translateY(-14px) scale(0.92) rotate(-4deg);
+    transform: translate(var(--deal-from-x, 0cqw), var(--deal-from-y, -8cqw)) scale(0.9) rotate(var(--deal-from-rotate, -6deg));
   }
-  to {
+  40% {
     opacity: 1;
-    transform: translateY(0) scale(1) rotate(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0);
   }
 }
 
@@ -2013,38 +2319,6 @@ body {
     display: none;
   }
 
-  .arden-command-dock,
-  .command-playing .arden-command-dock,
-  .command-insurance .arden-command-dock,
-  .command-settled .arden-command-dock,
-  .command-over .arden-command-dock,
-  .command-betting .arden-command-dock {
-    width: min(520px, calc(100% - 28px));
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    margin-top: 14px;
-    padding: 16px;
-    border-radius: 24px;
-  }
-
-  .arden-command-dock > .bet-summary,
-  .arden-command-dock > .action-group,
-  .result-turn,
-  .result-actions,
-  .arden-result-rows,
-  .result-total,
-  .over-summary,
-  .over-actions,
-  .over-ranking,
-  .insurance-summary,
-  .insurance-upcard,
-  .insurance-copy,
-  .insurance-actions,
-  .decision-made {
-    grid-column: 1;
-    grid-row: auto;
-  }
-
   .action-group {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2125,10 +2399,6 @@ body {
     grid-column: 1;
   }
 
-  .dock-meta {
-    grid-column: 1;
-  }
-
   .arden-social-rail {
     min-height: 640px;
   }
@@ -2157,16 +2427,6 @@ body {
 
   .wallet {
     padding: 0 10px;
-  }
-
-  .arden-command-dock,
-  .command-playing .arden-command-dock,
-  .command-insurance .arden-command-dock,
-  .command-settled .arden-command-dock,
-  .command-over .arden-command-dock,
-  .command-betting .arden-command-dock {
-    width: calc(100% - 24px);
-    padding: 14px;
   }
 
   .bet-panel__intro {
@@ -2274,5 +2534,506 @@ body {
   .deal-card,
   .card-reveal {
     animation: none !important;
+  }
+}
+
+/* ---------- Küçük yazılar: daha büyük ve kalın ---------- */
+
+.player__wallet,
+.player__offline,
+.player__net,
+.player-insurance,
+.player-insurance strong,
+.hand-state,
+.seat-waiting-note,
+.bet-caption,
+.felt-inlay__rules,
+.felt-inlay__rules span,
+.dealer__name small,
+.modal-eyebrow,
+.eyebrow,
+.design-phase,
+.arden-table-stage .countdown,
+.dock-meta,
+.dock-inline-note,
+.deck-preview-label,
+.bet-readout > span,
+.bet-readout em,
+.bet-readout small,
+.bet-quick-chip,
+.arden-field > span,
+.center-popup .bet-ready-row p,
+.bet-ready-row p,
+.power-points,
+.power-cost,
+.power-card p,
+.power-hint,
+.power-deck-draw p,
+.power-card-foot span,
+.insurance-upcard,
+.insurance-upcard strong,
+.turn-popup .insurance-upcard,
+.turn-popup .insurance-upcard strong,
+.insurance-copy,
+.turn-popup .insurance-copy,
+.decision-made p,
+.turn-popup .decision-made p,
+.result-power,
+.result-total span,
+.result-total small,
+.person__state,
+.person__meta,
+.person__copy .person__meta,
+.chat-presence,
+.chat-system-line,
+.chat-empty,
+.chat-message__meta time,
+.chat-message .avatar--xs,
+.table-card-meta,
+.table-card-meta span,
+.chip__value,
+.rail-note,
+.arden-menu .field > span,
+.arden-lobby .field > span {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.form-note,
+.arden-nav-meta,
+.connection-pill,
+.deck-preview-card,
+.power-tray-label,
+.power-note,
+.arden-power-tray .btn,
+.result-banner__eyebrow,
+.result-banner__balance,
+.power-card-title strong,
+.power-deck-draw strong,
+.result-row,
+.over-ranking__row,
+.chat-message__meta strong,
+.wallet__unit,
+.bet-summary__stake,
+.rail-status,
+.fact-pill,
+.section-count,
+.arden-lobby .check-field,
+.arden-lobby .mode-option,
+.arden-lobby .lobby-current,
+.stage-meta,
+.stage-meta__variant,
+.stage-meta__limit,
+.stage-meta__limit strong,
+.stage-meta__sep,
+.stage-meta__pip,
+.player__self,
+.btn--compact,
+.rail-subtitle,
+.phase-pill,
+.result-banner__amount span {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.person__name,
+.person__copy .person__name,
+.player__name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.menu-divider,
+.menu-divider span,
+.arden-menu .button,
+.arden-lobby .button,
+.menu-badges span {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.chat-form__input,
+.arden-field input,
+.arden-lobby .field input,
+.arden-menu .field input {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.invite-button {
+  font-weight: 700;
+}
+
+@media (max-width: 360px) {
+  .wallet__amount {
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+}
+
+/* ---------- Sabit oyun yerleşimi: menü sol üst, sohbet sol alt, mağaza sağ alt ---------- */
+
+.game-menu-button {
+  position: fixed;
+  top: 20px;
+  left: 20px;
+  z-index: 30;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(216, 183, 123, 0.3);
+  background: rgba(4, 17, 14, 0.82);
+  color: var(--porcelain);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.game-menu-button:hover {
+  background: rgba(12, 40, 32, 0.94);
+}
+
+.game-menu-button .icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.game-dock {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  left: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+}
+
+.game-chat,
+.game-dock .power-shop {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid rgba(216, 183, 123, 0.22);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(8, 31, 25, 0.94), rgba(4, 17, 14, 0.96));
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+}
+
+.game-chat {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  width: min(320px, 100%);
+  max-height: min(320px, 60vh);
+  padding: 14px;
+  overflow: hidden;
+}
+
+.game-chat .arden-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.game-chat .arden-chat-log {
+  min-height: 72px;
+  max-height: 190px;
+}
+
+.game-chat .arden-chat-form {
+  flex: none;
+}
+
+.game-dock .power-shop {
+  display: grid;
+  flex: 0 0 auto;
+  width: min(320px, 100%);
+  max-height: min(70vh, 560px);
+  margin: 0;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.game-dock .power-deck-draw {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.game-dock .power-list {
+  gap: 7px;
+}
+
+.connection-banner {
+  top: 0;
+}
+
+.boot {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+@media (max-width: 980px) {
+  .arden-arena {
+    height: auto;
+  }
+
+  .game-menu-button {
+    top: 12px;
+    left: 12px;
+  }
+
+  .game-dock {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 0 18px 24px;
+    pointer-events: auto;
+  }
+
+  .game-chat,
+  .game-dock .power-shop {
+    width: 100%;
+    max-height: none;
+  }
+
+  .game-dock .power-shop {
+    overflow: visible;
+  }
+
+  .game-chat .arden-chat-log {
+    min-height: 100px;
+    max-height: 260px;
+  }
+}
+
+.volume-control {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(216, 183, 123, 0.18);
+  border-radius: 12px;
+  background: rgba(3, 15, 12, 0.45);
+  color: var(--mist);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.volume-control__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.volume-control output {
+  color: var(--porcelain);
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-control input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: #d8b77b;
+  cursor: pointer;
+}
+
+/* ---------- Oyun aksiyonları: kendi kartlarımızın sağında kompakt panel ---------- */
+
+.center-popup.action-popup {
+  inset: auto;
+  display: block;
+  padding: 0;
+  animation: none;
+}
+
+.center-popup.action-popup:not(.action-popup--ready) {
+  visibility: hidden;
+}
+
+.action-popup .center-popup__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 292px;
+  max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(14, 49, 40, 0.82), rgba(5, 22, 18, 0.78));
+  box-shadow: 0 22px 48px -20px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.action-popup .bet-summary {
+  align-items: flex-start;
+  gap: 8px;
+  white-space: normal;
+}
+
+.action-popup .bet-summary__copy {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.action-popup .bet-summary__turn {
+  font-size: 15px;
+  line-height: 1.15;
+}
+
+.action-popup .bet-summary__stake {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.action-popup .turn-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+}
+
+.action-popup .action-group {
+  gap: 7px;
+}
+
+.action-popup .action-group .btn {
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+.action-popup .action-wait-message {
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.action-popup .power-tray {
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.action-popup .power-tray .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.action-popup .power-note,
+.action-popup .power-tray-label {
+  white-space: normal;
+  line-height: 1.3;
+}
+
+/* ---------- Masa ve kart ölçekleri: geniş masa, ölçülü kart büyütmesi ---------- */
+
+@media (min-width: 981px) {
+  .arden-table-stage {
+    padding: 6px 12px;
+  }
+
+  .arden-table-stage > .stage-meta {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    width: min(100%, calc((100dvh - 12px) * 1.7333));
+    margin-bottom: 0;
+    padding: 0 10px 0 62px;
+    transform: translateX(-50%);
+  }
+
+  .arden-table-stage > .table-scene {
+    width: min(100%, calc((100dvh - 12px) * 1.7333));
+  }
+
+  .arden-seat[data-slot="left"] {
+    top: max(70px, min(18.4cqw, calc(100dvh - 640px)));
+    left: 28cqw;
+  }
+
+  .arden-seat[data-slot="right"] {
+    top: max(70px, min(18.4cqw, calc(100dvh - 640px)));
+    left: 72cqw;
+  }
+
+  .arden-table-scene[data-players="4"] .arden-seat[data-slot="left"] {
+    top: max(70px, min(17.9cqw, calc(100dvh - 640px)));
+  }
+
+  .arden-table-scene[data-players="4"] .arden-seat[data-slot="right"] {
+    top: max(70px, min(17.9cqw, calc(100dvh - 640px)));
+  }
+
+  .arden-seat .playing-card {
+    --card-w: clamp(70px, 5.7cqw, 80px);
+    --card-h: calc(var(--card-w) * 1.40625);
+    --card-pad: calc(var(--card-w) * 0.09375);
+    --card-rank-size: calc(var(--card-w) * 0.28125);
+    --card-suit-size: calc(var(--card-w) * 0.1875);
+    --card-pip-size: calc(var(--card-w) * 0.40625);
+    --card-radius: calc(var(--card-w) * 0.125);
+    --card-inner-inset: calc(var(--card-w) * 0.0585);
+    --card-inner-radius: calc(var(--card-w) * 0.0845);
+  }
+
+  .arden-seat.player--self .playing-card {
+    --card-w: clamp(82px, 6.6cqw, 94px);
+    --card-h: calc(var(--card-w) * 1.4186);
+    --card-pad: calc(var(--card-w) * 0.10465);
+    --card-rank-size: calc(var(--card-w) * 0.27907);
+    --card-suit-size: calc(var(--card-w) * 0.18605);
+    --card-pip-size: calc(var(--card-w) * 0.4186);
+    --card-radius: calc(var(--card-w) * 0.1279);
+    --card-inner-inset: calc(var(--card-w) * 0.0465);
+    --card-inner-radius: calc(var(--card-w) * 0.0698);
+  }
+
+  .arden-seat.player--multi .playing-card {
+    --card-w: clamp(54px, 4.4cqw, 60px);
+    --card-h: calc(var(--card-w) * 1.4066);
+    --card-pad: calc(var(--card-w) * 0.0923);
+    --card-rank-size: calc(var(--card-w) * 0.2857);
+    --card-suit-size: calc(var(--card-w) * 0.189);
+    --card-pip-size: calc(var(--card-w) * 0.4088);
+    --card-radius: calc(var(--card-w) * 0.1275);
+    --card-inner-inset: calc(var(--card-w) * 0.0845);
+    --card-inner-radius: calc(var(--card-w) * 0.1268);
+  }
+
+  .arden-table-scene .playing-card--dealer {
+    --card-w: clamp(80px, 6.5cqw, 90px);
+    --card-h: calc(var(--card-w) * 1.41667);
+    --card-pad: calc(var(--card-w) * 0.11111);
+    --card-rank-size: calc(var(--card-w) * 0.29167);
+    --card-suit-size: calc(var(--card-w) * 0.19444);
+    --card-pip-size: calc(var(--card-w) * 0.41667);
+    --card-radius: calc(var(--card-w) * 0.125);
+    --card-inner-inset: calc(var(--card-w) * 0.05556);
+    --card-inner-radius: calc(var(--card-w) * 0.08333);
+  }
+
+  .arden-seat .playing-card + .playing-card {
+    margin-left: calc(var(--card-w) * -0.17);
+  }
+
+  .arden-seat.player--self .playing-card + .playing-card {
+    margin-left: calc(var(--card-w) * -0.2);
+  }
+
+  .arden-table-scene .dealer__cards .playing-card + .playing-card {
+    margin-left: calc(var(--card-w) * -0.145);
   }
 }

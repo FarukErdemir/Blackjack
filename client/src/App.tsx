@@ -8,7 +8,7 @@ import { Menu } from "./components/Menu";
 import Toast, { type Notice } from "./components/Toast";
 import { clearSession, loadPlayerName, loadSession, savePlayerName, saveSession } from "./session";
 import { socket } from "./socket";
-import { initAudio, isMuted, playSound, setMuted } from "./sound";
+import { DEAL_STAGGER_MS, getVolume, initAudio, isMuted, playSound, setMuted, setVolume } from "./sound";
 import { playerNet } from "./ui";
 
 function cardCount(table: ClientTable): number {
@@ -25,6 +25,7 @@ export function App() {
   const [grace, setGrace] = useState<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [muted, setMutedState] = useState(isMuted);
+  const [volume, setVolumeState] = useState(getVolume);
   const [defaultName, setDefaultName] = useState(loadPlayerName);
   const [restoring, setRestoring] = useState(() => loadSession() !== null);
   const previousTable = useRef<ClientTable | null>(null);
@@ -147,34 +148,111 @@ export function App() {
 
   useEffect(() => {
     const previous = previousTable.current;
-    if (previous && table) {
-      const before = cardCount(previous);
-      const after = cardCount(table);
-      const added = after - before;
-      if (added > 0 && (table.phase === "insurance" || table.phase === "playing")) {
+    if (previous && table && session) {
+      const ownId = session.playerId;
+      const beforeOwn = previous.players.find((player) => player.id === ownId);
+      const own = table.players.find((player) => player.id === ownId);
+
+      const added = cardCount(table) - cardCount(previous);
+      const dealing = table.phase === "insurance" || table.phase === "playing" || (previous.phase === "betting" && table.phase === "settled");
+      if (added > 0 && dealing) {
         // kartlar masaya sırayla değdiği için sesleri de aynı ritimde çal
         for (let index = 0; index < added; index += 1) {
-          window.setTimeout(() => playSound("deal"), index * 320);
+          window.setTimeout(() => playSound("deal"), index * DEAL_STAGGER_MS);
         }
       }
+
+      const revealedNow = !previous.dealer.revealed && table.dealer.revealed;
+      if (revealedNow) playSound("flip");
 
       const lastPreviousLog = previous.log[previous.log.length - 1];
       const lastLog = table.log[table.log.length - 1];
-      if (lastLog && lastLog !== lastPreviousLog && lastLog.chat) playSound("chat");
+      if (lastLog && lastLog !== lastPreviousLog && lastLog.chat && lastLog.pid !== ownId) playSound("chat");
 
-      if (previous.phase !== "settled" && table.phase === "settled" && session) {
-        const own = table.players.find((player) => player.id === session.playerId);
-        if (own) {
-          const net = playerNet(own);
-          const blackjack = own.hands.some((hand) => hand.status === "blackjack" && hand.result === "win");
-          if (blackjack) playSound("blackjack");
-          else if (net > 0) playSound("win");
-          else if (net < 0) playSound("lose");
+      if (own && beforeOwn) {
+        if (table.phase === "betting" && previous.phase === "betting") {
+          if (own.bet !== beforeOwn.bet) playSound("chip");
+          if (!beforeOwn.ready && own.ready) playSound("ready");
+          if (own.powerCards.length > beforeOwn.powerCards.length) playSound("buyPower");
+          else if (own.chips > beforeOwn.chips) playSound("buyPower");
+        }
+
+        if (table.phase === "insurance" && beforeOwn.insurance === null && own.insurance !== null && own.insurance > 0) {
+          playSound("insurance");
+        }
+
+        if (table.phase === "playing") {
+          if (beforeOwn.activeHand === null && own.activeHand !== null) playSound("turn");
+          if (beforeOwn.powerPrompt === null && own.powerPrompt !== null) playSound("prompt");
+
+          // Aksiyon çıkarımı yalnızca oyun fazı içindeki değişimlere bakar; ilk dağıtımda eller sıfırdan oluşur.
+          if (previous.phase === "playing") {
+            const usedPower = own.powerUsed !== null && own.powerUsed !== beforeOwn.powerUsed;
+            const splitHappened = own.hands.length > beforeOwn.hands.length;
+            const doubled = own.hands.some((hand, index) => {
+              const beforeHand = beforeOwn.hands[index];
+              return beforeHand !== undefined && hand.stake > beforeHand.stake;
+            });
+            const busted = own.hands.some((hand, index) => {
+              const beforeHand = beforeOwn.hands[index];
+              return hand.status === "bust" && beforeHand?.status !== "bust";
+            });
+            const cardTotal = (hands: { cards: unknown[] }[]) => hands.reduce((sum, hand) => sum + hand.cards.length, 0);
+            const addedToOwn = cardTotal(own.hands) - cardTotal(beforeOwn.hands);
+            const stood = own.hands.some((hand, index) => {
+              const beforeHand = beforeOwn.hands[index];
+              return beforeHand !== undefined && beforeHand.status === "active" && hand.status === "stand" && hand.cards.length === beforeHand.cards.length;
+            });
+
+            if (usedPower) {
+              playSound("power");
+              if (busted) playSound("bust");
+            } else if (splitHappened) {
+              playSound("split");
+              if (busted) playSound("bust");
+            } else if (doubled) {
+              playSound("double");
+              if (busted) playSound("bust");
+            } else if (addedToOwn > 0) {
+              playSound(busted ? "bust" : "hit");
+            } else if (busted) {
+              playSound("bust");
+            } else if (stood) {
+              playSound("stand");
+            }
+          }
         }
       }
+
+      if (previous.phase !== "settled" && table.phase === "settled" && own) {
+        const net = playerNet(own);
+        const blackjack = own.hands.some((hand) => hand.status === "blackjack" && hand.result === "win");
+        const cue = blackjack ? "blackjack" : net > 0 ? "win" : net < 0 ? "lose" : "push";
+        // krupiyenin kapalı kartı önce açılsın, sonuç jingle'ı hemen ardından gelsin
+        if (revealedNow) window.setTimeout(() => playSound(cue), 160);
+        else playSound(cue);
+      }
+
+      if (previous.phase === "settled" && table.phase === "settled" && own && beforeOwn && own.powerUsed === "shuffle" && beforeOwn.powerUsed !== "shuffle") {
+        playSound("shuffle");
+      }
+      if (previous.phase === "settled" && table.phase === "betting") playSound("round");
     }
     previousTable.current = table;
   }, [table, session]);
+
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const control = target.closest("button, input[type='radio'], input[type='checkbox']");
+      if (!control || (control as HTMLButtonElement).disabled) return;
+      playSound("click");
+    };
+    // Yakalama fazında dinle: sessize alma butonu sesi açtıktan sonra tıklama sesi duyulsun.
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
 
   const createTable = (name: string) => {
     savePlayerName(name);
@@ -204,6 +282,12 @@ export function App() {
     if (!next) playSound("click");
   };
 
+  const changeVolume = (value: number) => {
+    setVolumeState(value);
+    setVolume(value);
+    playSound("chip");
+  };
+
   const ownId = session?.playerId ?? null;
 
   return (
@@ -228,6 +312,8 @@ export function App() {
             connected={connected}
             muted={muted}
             onToggleMute={toggleMute}
+            volume={volume}
+            onVolumeChange={changeVolume}
             onLeave={leaveTable}
           />
         )

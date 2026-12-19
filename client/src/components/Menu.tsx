@@ -2,7 +2,6 @@ import { useState } from "react";
 import type { TableSummary } from "shared";
 import { PHASE_LABEL, formatChips } from "../ui";
 import { CardView } from "./Card";
-import { TopBar } from "./TopBar";
 
 type Props = {
   tables: TableSummary[];
@@ -58,7 +57,6 @@ export function Menu({ tables, connected, everConnected, defaultName, onCreate, 
 
   return (
     <>
-      <TopBar connected={connected} playerName={name || defaultName} meta="Sosyal blackjack" />
       <main className="menu arden-menu">
       <header className="menu-hero">
         <p className="eyebrow">Çok oyunculu · 2-4 kişi · çok masa</p>

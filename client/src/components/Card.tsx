@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { Card, Suit } from "shared";
 import { cardLabel } from "shared";
 
@@ -8,6 +9,7 @@ type CardProps = {
   card?: CardFace;
   small?: boolean;
   className?: string;
+  style?: CSSProperties;
 };
 
 const SUIT_PATH: Record<Suit, string> = {
@@ -25,7 +27,7 @@ function SuitGlyph({ suit, className }: { suit: Suit; className?: string }) {
   );
 }
 
-export function CardView({ card, small = false, className }: CardProps) {
+export function CardView({ card, small = false, className, style }: CardProps) {
   if (card === null || card === undefined) {
     return <span className={`card-slot-empty${small ? " playing-card--small" : ""}${className ? ` ${className}` : ""}`} aria-hidden="true" />;
   }
@@ -34,6 +36,7 @@ export function CardView({ card, small = false, className }: CardProps) {
     return (
       <div
         className={`playing-card playing-card--back${small ? " playing-card--small" : ""}${className ? ` ${className}` : ""}`}
+        style={style}
         role="img"
         aria-label="Kapalı kart"
       />
@@ -51,7 +54,7 @@ export function CardView({ card, small = false, className }: CardProps) {
     .join(" ");
 
   return (
-    <div className={classes} role="img" aria-label={cardLabel(card)}>
+    <div className={classes} style={style} role="img" aria-label={cardLabel(card)}>
       <span className="playing-card__corner playing-card__corner--tl" aria-hidden="true">
         <span className="playing-card__rank">{card.rank}</span>
         <SuitGlyph suit={card.suit} />

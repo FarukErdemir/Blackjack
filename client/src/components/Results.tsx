@@ -21,6 +21,8 @@ export function Results({ table, own, socket, connected }: Props) {
         ? `yumuşak ${dealerTotal}`
         : "durdu";
   const net = playerNet(own);
+  const tone = net > 0 ? "win" : net < 0 ? "lose" : "push";
+  const title = net > 0 ? "Kazandın" : net < 0 ? "Kaybettin" : "Başabaş";
   const insurance = own.insurance ?? 0;
   const insuranceNet = own.insurancePayout - insurance;
   const powerMode = table.settings.mode === "power";
@@ -29,14 +31,18 @@ export function Results({ table, own, socket, connected }: Props) {
 
   return (
     <>
-      <div className="bet-summary result-turn">
-        <span className="turn-dot" aria-hidden="true" />
-        <div className="bet-summary__copy">
-          <p className="bet-summary__turn">El {table.round} bitti</p>
-          <p className="bet-summary__stake">
-            Krupiye <strong>{dealerTotal} · {dealerNote}</strong>
-          </p>
-        </div>
+      <div className={`result-banner result-banner--${tone}`} role="status" aria-live="polite">
+        <p className="result-banner__eyebrow">
+          El {table.round} bitti · Krupiye <strong>{dealerTotal} · {dealerNote}</strong>
+        </p>
+        <p className="result-banner__title">{title}</p>
+        <p className="result-banner__amount">
+          <strong>{signedChips(net)}</strong>
+          <span>jeton</span>
+        </p>
+        <p className="result-banner__balance">
+          {formatChips(own.chips)} jetonun var{powerMode ? ` · ✦ ${own.powerPoints}` : ""}
+        </p>
       </div>
 
       <div className="result-rows arden-result-rows">
@@ -63,12 +69,6 @@ export function Results({ table, own, socket, connected }: Props) {
             <b>{signedChips(insuranceNet)}</b>
           </div>
         )}
-      </div>
-
-      <div className="result-total">
-        <span>Bu elin neti</span>
-        <strong>{signedChips(net)}</strong>
-        <small>{formatChips(own.chips)} jetonun var{powerMode ? ` · ✦ ${own.powerPoints}` : ""}</small>
       </div>
 
       <div className="result-actions">

@@ -67,13 +67,17 @@ export type Table = {
   dealer: { cards: Card[]; revealed: boolean };
   shoe: Card[];
   powerDeck: PowerCardId[];
+  /** Bu elde dağıtım sırasıyla kilitlenen oyuncu sırası (güç modunda tur başlangıcı kayar). */
+  turnOrder?: string[];
+  /** Bahis Hırsızı ile gerçekleşen fiş hareketleri; Kart Karıştırma geri alırken kullanılır. */
+  betStealLedger?: Array<{ from: string; to: string; amount: number }>;
   round: number;
   log: LogEntry[];
   deadline: number | null;
   winner?: string;
 };
 
-export type ClientTable = Omit<Table, "shoe" | "powerDeck" | "players"> & {
+export type ClientTable = Omit<Table, "shoe" | "powerDeck" | "players" | "turnOrder" | "betStealLedger"> & {
   players: PublicPlayer[];
   deckPreview?: Card[];
 };

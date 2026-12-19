@@ -4,7 +4,6 @@ import { MAX_BET_LIMIT, POWER_DECK_COST, STARTING_CHIPS_MAX, STARTING_CHIPS_MIN 
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
 import { Chat } from "./Chat";
-import { TopBar } from "./TopBar";
 
 type Props = {
   table: ClientTable;
@@ -83,12 +82,6 @@ export function Lobby({ table, ownId, socket, connected, onLeave }: Props) {
 
   return (
     <div className="lobby-shell">
-      <TopBar
-        balance={own?.chips}
-        playerName={own?.name}
-        connected={connected}
-        meta={`Lobi · ${table.code}`}
-      />
       <main className="lobby arden-lobby">
       <header className="lobby-head">
         <div>

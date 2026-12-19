@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type { Card, ClientTable, PublicPlayer } from "shared";
 import { cardLabel, handValue, isSoft } from "shared";
 import type { GameSocket } from "../socket";
+import { DEAL_STAGGER_MS } from "../sound";
 import { PHASE_LABEL, formatChips, playerNet, signedChips } from "../ui";
 import { Actions } from "./Actions";
-import { BetPanel } from "./BetPanel";
+import { BetPanel, PowerShop } from "./BetPanel";
 import { CardView } from "./Card";
 import { Chat } from "./Chat";
 import { Countdown, phaseTotal } from "./Countdown";
@@ -12,7 +14,6 @@ import { InsurancePanel } from "./InsurancePanel";
 import { Results } from "./Results";
 import { Seat } from "./Seat";
 import type { SeatSlot } from "./Seat";
-import { TopBar } from "./TopBar";
 
 type Props = {
   table: ClientTable;
@@ -21,44 +22,50 @@ type Props = {
   connected: boolean;
   muted: boolean;
   onToggleMute: () => void;
+  volume: number;
+  onVolumeChange: (value: number) => void;
   onLeave: () => void;
 };
 
-type RailIconName = "users" | "deck" | "more" | "invite";
-
-function RailIcon({ name }: { name: RailIconName }) {
-  return (
-    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      {name === "users" && (
-        <>
-          <circle cx="9" cy="8" r="3.2" />
-          <path d="M2.8 19.5v-1.4a5 5 0 0 1 5-5h2.4a5 5 0 0 1 5 5v1.4M16 5.2a3.2 3.2 0 0 1 0 6M17.5 13.3a4.4 4.4 0 0 1 3.7 4.4v1.8" />
-        </>
-      )}
-      {name === "deck" && (
-        <>
-          <rect x="4.5" y="6.5" width="11.5" height="14.5" rx="2" />
-          <path d="M8.5 3.5h9a2 2 0 0 1 2 2v11" />
-        </>
-      )}
-      {name === "more" && (
-        <>
-          <circle cx="5" cy="12" r="1.35" fill="currentColor" stroke="none" />
-          <circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none" />
-          <circle cx="19" cy="12" r="1.35" fill="currentColor" stroke="none" />
-        </>
-      )}
-      {name === "invite" && (
-        <>
-          <circle cx="10" cy="8" r="3.5" />
-          <path d="M3.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6" />
-        </>
-      )}
-    </svg>
-  );
+/**
+ * Her karta ilk göründüğü andaki dağıtım sırasını kalıcı olarak atar.
+ * Aynı anda gelen kartlar 0, 320, 640… ms gecikmeyle kayar; sonradan tek gelen kart beklemeden gelir.
+ */
+function useDealDelays(table: ClientTable): { dealer: number[]; players: Map<string, number[]> } {
+  const tracker = useRef<{ round: number; seen: Map<string, number> } | null>(null);
+  if (!tracker.current) {
+    const seen = new Map<string, number>();
+    table.dealer.cards.forEach((_, index) => seen.set(`dealer-${index}`, 0));
+    table.players.forEach((player) =>
+      player.hands.forEach((hand, handIndex) => hand.cards.forEach((_, cardIndex) => seen.set(`player-${player.id}-${handIndex}-${cardIndex}`, 0))),
+    );
+    tracker.current = { round: table.round, seen };
+  }
+  const state = tracker.current;
+  if (state.round !== table.round || table.phase === "betting") {
+    state.round = table.round;
+    state.seen.clear();
+  }
+  let next = 0;
+  const delayFor = (id: string): number => {
+    const assigned = state.seen.get(id);
+    if (assigned !== undefined) return assigned;
+    const delay = next * DEAL_STAGGER_MS;
+    next += 1;
+    state.seen.set(id, delay);
+    return delay;
+  };
+  const dealer = table.dealer.cards.map((_, index) => delayFor(`dealer-${index}`));
+  const players = new Map<string, number[]>();
+  for (const player of table.players) {
+    const delays: number[] = [];
+    player.hands.forEach((hand, handIndex) => hand.cards.forEach((_, cardIndex) => delays.push(delayFor(`player-${player.id}-${handIndex}-${cardIndex}`))));
+    players.set(player.id, delays);
+  }
+  return { dealer, players };
 }
 
-function DealerArea({ table }: { table: ClientTable }) {
+function DealerArea({ table, dealDelays }: { table: ClientTable; dealDelays: number[] }) {
   const cards = table.dealer.cards;
   const revealed = table.dealer.revealed;
   const shown: Array<Card | "hidden"> = revealed
@@ -94,6 +101,7 @@ function DealerArea({ table }: { table: ClientTable }) {
             key={`dealer-${index}`}
             card={face}
             className={`playing-card--dealer deal-card${index === 1 && revealed ? " card-reveal" : ""}`}
+            style={{ "--deal-delay": `${dealDelays[index] ?? 0}ms` } as CSSProperties}
           />
         ))}
       </div>
@@ -155,50 +163,13 @@ function OverPanel({ table, socket, onLeave }: { table: ClientTable; socket: Gam
   );
 }
 
-function ChatDrawer({
-  table,
-  ownId,
-  socket,
-  connected,
-  onClose,
-}: {
-  table: ClientTable;
-  ownId: string;
-  socket: GameSocket;
-  connected: boolean;
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return (
-    <>
-      <div className="drawer-scrim" onClick={onClose} aria-hidden="true" />
-      <aside className="chat-drawer arden-chat-drawer" role="dialog" aria-modal="true" aria-label="Masa günlüğü">
-        <div className="chat-drawer-head">
-          <span>Masa sohbeti</span>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Sohbeti kapat" autoFocus>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </div>
-        <Chat table={table} ownId={ownId} socket={socket} connected={connected} />
-      </aside>
-    </>
-  );
-}
-
-export function GameTable({ table, ownId, socket, connected, muted, onToggleMute, onLeave }: Props) {
+export function GameTable({ table, ownId, socket, connected, muted, onToggleMute, volume, onVolumeChange, onLeave }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [actionsPos, setActionsPos] = useState<{ left: number; top: number } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const own = table.players.find((player) => player.id === ownId);
+  const dealDelays = useDealDelays(table);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -209,10 +180,37 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
+  const ownHandsKey = own?.hands.map((hand) => hand.cards.length).join("+") ?? "";
+  useLayoutEffect(() => {
+    if (table.phase !== "playing") {
+      setActionsPos(null);
+      return;
+    }
+    const update = () => {
+      const root = rootRef.current;
+      const popup = actionsRef.current;
+      const anchor = root?.querySelector<HTMLElement>(".player--self .player__hands") ?? root?.querySelector<HTMLElement>(".player--self");
+      if (!popup || !anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const gap = 16;
+      const left = Math.max(12, Math.min(rect.right + gap, window.innerWidth - popup.offsetWidth - 12));
+      const top = Math.max(12, Math.min(rect.top + rect.height / 2 - popup.offsetHeight / 2, window.innerHeight - popup.offsetHeight - 12));
+      setActionsPos((previous) => (previous && Math.abs(previous.left - left) < 0.5 && Math.abs(previous.top - top) < 0.5 ? previous : { left, top }));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (rootRef.current) observer.observe(rootRef.current);
+    if (actionsRef.current) observer.observe(actionsRef.current);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [table.phase, table.round, table.players.length, ownHandsKey]);
+
   if (!own) {
     return (
       <div className="arden-game-shell">
-        <TopBar connected={connected} playerName="Oyuncu" meta="Masa yükleniyor" />
         <main className="boot">
           <div className="boot-panel arden-empty-panel">
             <span className="brand-mark" aria-hidden="true">A</span>
@@ -225,16 +223,6 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
   }
 
   const layout = seatLayout(table.players, ownId);
-  const copyInvite = async () => {
-    try {
-      await navigator.clipboard.writeText(table.code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1700);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   const confirmAction = (message: string, action: () => void) => {
     if (window.confirm(message)) {
       action();
@@ -243,9 +231,7 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
   };
 
   const panel =
-    table.phase === "betting" ? (
-      <BetPanel table={table} own={own} socket={socket} connected={connected} />
-    ) : table.phase === "insurance" ? (
+    table.phase === "insurance" ? (
       <InsurancePanel table={table} own={own} socket={socket} connected={connected} />
     ) : table.phase === "playing" ? (
       <Actions table={table} own={own} socket={socket} connected={connected} />
@@ -257,18 +243,30 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
       <p className="form-note">Lobiye dönülüyor…</p>
     );
 
+  const popupLabel =
+    table.phase === "insurance"
+      ? "Sigorta kararı"
+      : table.phase === "playing"
+        ? "Oyun aksiyonları"
+        : table.phase === "settled"
+          ? "El sonucu"
+          : table.phase === "over"
+            ? "Oyun sonucu"
+            : null;
+
   return (
-    <div className={`app-shell arden-game-shell game-${table.phase}`}>
-      <TopBar
-        balance={own.chips}
-        playerName={own.name}
-        connected={connected}
-        meta={`Masa ${table.code} · El ${table.round}`}
-        muted={muted}
-        onToggleMute={onToggleMute}
-        onChat={() => setChatOpen(true)}
-        onMenu={() => setMenuOpen(true)}
-      />
+    <div ref={rootRef} className={`app-shell arden-game-shell game-${table.phase}`}>
+      <button
+        type="button"
+        className="icon-button game-menu-button"
+        onClick={() => setMenuOpen(true)}
+        aria-label="Masa seçenekleri"
+        aria-haspopup="dialog"
+      >
+        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M5 7h14M5 12h14M5 17h14" />
+        </svg>
+      </button>
 
       <main className="arena arden-arena">
         <section className="table-stage arden-table-stage" id="oyun-alani" aria-label="Blackjack masası">
@@ -307,7 +305,7 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
               </div>
             </div>
 
-            <DealerArea table={table} />
+            <DealerArea table={table} dealDelays={dealDelays.dealer} />
 
             {layout.map(({ player, slot }) => (
               <Seat
@@ -318,11 +316,38 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
                 round={table.round}
                 slot={slot}
                 power={table.settings.mode === "power"}
+                dealDelays={dealDelays.players.get(player.id) ?? []}
               />
             ))}
           </div>
 
-          <div className={`action-dock arden-command-dock command-${table.phase}`} aria-label="Oyun paneli">
+        </section>
+      </main>
+
+      <div className="game-dock">
+        <section className="game-chat" aria-label="Masa sohbeti">
+          <Chat table={table} ownId={ownId} socket={socket} connected={connected} />
+        </section>
+        <PowerShop table={table} own={own} socket={socket} connected={connected} />
+      </div>
+
+      {table.phase === "betting" && (
+        <div className="center-popup" role="dialog" aria-label="Bahsini seç">
+          <div className="center-popup__panel">
+            <BetPanel table={table} own={own} socket={socket} connected={connected} />
+          </div>
+        </div>
+      )}
+
+      {popupLabel && (
+        <div
+          ref={actionsRef}
+          className={`center-popup turn-popup${table.phase === "settled" || table.phase === "over" ? " result-popup" : ""}${table.phase === "playing" ? ` action-popup${actionsPos ? " action-popup--ready" : ""}` : ""}`}
+          style={table.phase === "playing" && actionsPos ? { left: actionsPos.left, top: actionsPos.top } : undefined}
+          role="dialog"
+          aria-label={popupLabel}
+        >
+          <div className="center-popup__panel">
             {table.phase === "playing" && table.deckPreview && table.deckPreview.length > 0 && (
               <div className="deck-preview" role="status" aria-label="Deste Gözcüsü: sıradaki kartlar">
                 <span className="deck-preview-label">Deste sırası</span>
@@ -332,114 +357,15 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
                     key={`${card.rank}-${card.suit}-${index}`}
                     title={cardLabel(card)}
                   >
-                    {card.rank}{({ s: "♠", h: "♥", d: "♦", c: "♣" } as const)[card.suit]}
+                    {card.rank}
+                    {({ s: "♠", h: "♥", d: "♦", c: "♣" } as const)[card.suit]}
                   </span>
                 ))}
               </div>
             )}
             {panel}
-            <div className="dock-meta">
-              {table.settings.mode === "power" && (
-                <span>✦ {table.settings.powerMode === "deck" ? "Güç destesi" : "Güç mağazası"}</span>
-              )}
-              <span>{table.players.length}/4 oyuncu</span>
-              <span>{table.settings.dealerHitsSoft17 ? "H17" : "S17"}</span>
-              <span>blackjack 3:2</span>
-            </div>
           </div>
-        </section>
-
-        <aside className="social-rail arden-social-rail" aria-label="Masa ve sohbet">
-          <header className="rail-header">
-            <div className="rail-heading">
-              <div>
-                <p className="rail-status">
-                  <span className="rail-status__dot" aria-hidden="true" />
-                  {PHASE_LABEL[table.phase]}
-                </p>
-                <h1>Zümrüt Salon</h1>
-                <p className="rail-subtitle">Masa {table.code} · El {table.round}</p>
-              </div>
-              <button
-                type="button"
-                className="icon-button rail-menu"
-                onClick={() => setMenuOpen(true)}
-                aria-label="Masa seçenekleri"
-                aria-haspopup="dialog"
-              >
-                <RailIcon name="more" />
-              </button>
-            </div>
-            <div className="rail-facts" aria-label="Masa bilgileri">
-              <span className="fact-pill">
-                <RailIcon name="users" />
-                {table.players.length} oyuncu
-              </span>
-              <span className="fact-pill">
-                <RailIcon name="deck" />
-                6 deste
-              </span>
-              {table.settings.mode === "power" && (
-                <span className="fact-pill">✦ {table.settings.powerMode === "deck" ? "Deste" : "Mağaza"}</span>
-              )}
-            </div>
-          </header>
-
-          <section className="rail-section players-panel" aria-labelledby="masadakiler-baslik">
-            <div className="section-head">
-              <h2 id="masadakiler-baslik">Masadakiler</h2>
-              <span className="section-count" aria-label={`4 kişilik masada ${table.players.length} kişi`}>
-                {table.players.length}/4
-              </span>
-            </div>
-            <ul className="people-list arden-people-list">
-              {table.players.map((player) => {
-                const self = player.id === ownId;
-                return (
-                  <li className={`person${self ? " person--self" : ""}`} key={player.id}>
-                    <span className={`avatar avatar--sm arden-person-avatar${self ? " avatar--self" : ""}`} aria-hidden="true">
-                      {(player.name.trim().charAt(0) || "?").toLocaleUpperCase("tr-TR")}
-                    </span>
-                    <span className="person__copy">
-                      <span className="person__name">{player.name}</span>
-                      <span className="person__meta">{formatChips(player.chips)} jeton</span>
-                    </span>
-                    <span className={`person__state${self ? " person__state--self" : ""}${player.connected ? "" : " person__state--offline"}`}>
-                      {!player.connected ? "Çevrimdışı" : self ? "Sen" : player.ready ? "Hazır" : "Masada"}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            <button className="invite-button" type="button" onClick={() => void copyInvite()}>
-              <RailIcon name="invite" />
-              {copied ? "Masa kodu kopyalandı" : "Arkadaşını davet et"}
-            </button>
-          </section>
-
-          <section className="rail-section chat-panel arden-chat-panel" aria-labelledby="sohbet-baslik">
-            <div className="section-head">
-              <h2 id="sohbet-baslik">Sohbet</h2>
-              <span className="chat-presence">
-                <span className="chat-presence__dot" aria-hidden="true" />
-                Canlı
-              </span>
-            </div>
-            <Chat table={table} ownId={ownId} socket={socket} connected={connected} showHeader={false} />
-          </section>
-
-          <p className="rail-note">Bu bir sosyal oyun masasıdır. Jetonların nakit karşılığı yoktur.</p>
-        </aside>
-      </main>
-
-      {chatOpen && (
-        <ChatDrawer
-          table={table}
-          ownId={ownId}
-          socket={socket}
-          connected={connected}
-          onClose={() => setChatOpen(false)}
-        />
+        </div>
       )}
 
       {menuOpen && (
@@ -463,6 +389,20 @@ export function GameTable({ table, ownId, socket, connected, muted, onToggleMute
               </button>
             </div>
             <div className="menu-actions">
+              <label className="volume-control">
+                <span className="volume-control__head">
+                  <span>Ses seviyesi</span>
+                  <output>{volume}%</output>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={volume}
+                  onChange={(event) => onVolumeChange(Number(event.target.value))}
+                />
+              </label>
               <button type="button" className="btn btn--secondary" onClick={onToggleMute}>
                 {muted ? "Sesi aç" : "Sesi kapat"}
               </button>

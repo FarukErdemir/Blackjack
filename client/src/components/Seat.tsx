@@ -14,6 +14,7 @@ type Props = {
   round: number;
   slot: SeatSlot;
   power?: boolean;
+  dealDelays: number[];
 };
 
 /** Bahis sayacını sunucudan gelen yeni değere yumuşakça taşır. */
@@ -69,11 +70,15 @@ function HandView({
   handIndex,
   active,
   phase,
+  dealDelays,
+  dealOffset,
 }: {
   hand: Hand;
   handIndex: number;
   active: boolean;
   phase: Phase;
+  dealDelays: number[];
+  dealOffset: number;
 }) {
   const total = handValue(hand.cards);
   const showResult = (phase === "settled" || phase === "over") && hand.result !== undefined;
@@ -98,6 +103,7 @@ function HandView({
             key={`${card.rank}${card.suit}-${cardIndex}`}
             card={card}
             className="deal-card"
+            style={{ "--deal-delay": `${dealDelays[dealOffset + cardIndex] ?? 0}ms` } as CSSProperties}
           />
         ))}
         {hand.cards.length === 0 && <span className="hand-placeholder" aria-hidden="true" />}
@@ -107,7 +113,7 @@ function HandView({
   );
 }
 
-export function Seat({ player, ownId, phase, round, slot, power = false }: Props) {
+export function Seat({ player, ownId, phase, round, slot, power = false, dealDelays }: Props) {
   const own = player.id === ownId;
   const settled = phase === "settled" || phase === "over";
   const net = playerNet(player);
@@ -146,6 +152,8 @@ export function Seat({ player, ownId, phase, round, slot, power = false }: Props
               handIndex={index}
               active={phase === "playing" && player.activeHand === index}
               phase={phase}
+              dealDelays={dealDelays}
+              dealOffset={player.hands.slice(0, index).reduce((sum, previousHand) => sum + previousHand.cards.length, 0)}
             />
           ))}
         </div>

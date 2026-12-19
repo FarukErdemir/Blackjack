@@ -4,8 +4,8 @@ import { POWER_BLACKJACK_POINTS, POWER_CARDS, POWER_DECK_COPIES, POWER_DECK_COST
 import type { GameSocket } from "../socket";
 import { formatChips } from "../ui";
 
-const CHIPS = [10, 25, 50, 100, 500] as const;
-const CHIP_TONES: Record<number, string> = { 10: "red", 25: "green", 50: "blue", 100: "black", 500: "gold" };
+const CHIPS = [1, 5, 10, 25, 50, 100, 500] as const;
+const CHIP_TONES: Record<number, string> = { 1: "pearl", 5: "wine", 10: "red", 25: "green", 50: "blue", 100: "black", 500: "gold" };
 
 type Props = {
   table: ClientTable;
@@ -133,9 +133,20 @@ export function BetPanel({ table, own, socket, connected }: Props) {
           </button>
         )}
       </div>
+    </section>
+  );
+}
 
-      {table.settings.mode === "power" && table.settings.powerMode === "deck" && (
-        <section className="power-shop power-deck-shop arden-power-shop" aria-label="Güç destesi">
+export function PowerShop({ table, own, socket, connected }: Props) {
+  if (table.settings.mode !== "power") return null;
+
+  return (
+    <section
+      className="rail-section power-shop arden-power-shop"
+      aria-label={table.settings.powerMode === "deck" ? "Güç destesi" : "Güç jetonu dükkânı"}
+    >
+      {table.settings.powerMode === "deck" ? (
+        <>
           <div className="power-shop-head">
             <h3>✦ Güç destesi</h3>
             <span className="power-points">{own.powerPoints} puan</span>
@@ -171,11 +182,9 @@ export function BetPanel({ table, own, socket, connected }: Props) {
           <p className="power-hint">
             Her çekim {POWER_DECK_COST} puan. Destede her karttan {POWER_DECK_COPIES} adet var. Kazanılan el {POWER_WIN_POINTS}, blackjack {POWER_BLACKJACK_POINTS} puan verir.
           </p>
-        </section>
-      )}
-
-      {table.settings.mode === "power" && table.settings.powerMode === "shop" && (
-        <section className="power-shop arden-power-shop" aria-label="Güç jetonu dükkânı">
+        </>
+      ) : (
+        <>
           <div className="power-shop-head">
             <h3>✦ Güç dükkânı</h3>
             <span className="power-points">{own.powerPoints} puan</span>
@@ -208,7 +217,7 @@ export function BetPanel({ table, own, socket, connected }: Props) {
           <p className="power-hint">
             Kazanılan her el {POWER_WIN_POINTS}, blackjack {POWER_BLACKJACK_POINTS} güç puanı verir. Kartlar sıran geldiğinde kullanılır.
           </p>
-        </section>
+        </>
       )}
     </section>
   );
